@@ -24,7 +24,7 @@ Toolbar button **Asset Loader** (level editor toolbar, User section; the tooltip
 
 ## Dependencies
 
-The cooked premade registry carries no dependency data. A package's dependencies are the imported packages of its package store entry (every package the loader must load first: parent materials, textures, material functions, parameter collections), followed recursively. The window reads them past the filter (`Modkit::FPackageFilterBypassScope`), so the closure is the same whatever filter is active. Example (DBD 10.2.2): `SK_SlushMachineIndoor01_REF` resolves to 30 packages, its material instance `MI_SlushMachine01` to 21. `Suzie.AssetLoader.Closure <long package name>` prints a closure (size and the first 20 members).
+The cooked premade registry carries no dependency data. A package's dependencies are the imported packages of its package store entry (every package the loader must load first: parent materials, textures, material functions, parameter collections), followed recursively. The window reads them past the filter (`Modkit::FPackageFilterBypassScope`), so the closure is the same whatever filter is active. Example (DBD 10.2.2): `SK_SlushMachineIndoor01_REF` resolves to 30 packages, its material instance `MI_SlushMachine01` to 21. `Suzie.AssetLoader.Closure <long package name>` prints a closure (size and the first 20 members). The same imports are the hard edges of the Reference Viewer ([references.md](references.md)).
 
 ## Files (`<Project>\ModkitData`)
 

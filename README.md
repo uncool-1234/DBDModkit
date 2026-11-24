@@ -69,6 +69,7 @@ To place your own asset at a game asset's path (for example a material instance 
 - Architecture, hooks, layers: [docs/architecture.md](docs/architecture.md)
 - Switches, ini keys, console commands: [docs/profile-format.md](docs/profile-format.md)
 - Choosing which game assets load: [docs/asset-loader.md](docs/asset-loader.md)
+- Reference Viewer for game assets: [docs/references.md](docs/references.md)
 - Cooking your assets (game content is referenced, not cooked): [docs/cooking.md](docs/cooking.md)
 - Engine branches and building: [docs/engine-fork.md](docs/engine-fork.md)
 - A new game version: [docs/game-update.md](docs/game-update.md)
