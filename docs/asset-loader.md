@@ -63,6 +63,15 @@ A visible package that imports a hidden one loads with that import null, unless 
 
 Switches: `-ModkitAssetFilter=<file>` reads another filter file; `-ModkitAllAssets` ignores the filter (escape hatch when a filter hides too much). `Suzie.AssetFilter [<package>...]` prints the active filter and, per package, whether it is hidden, in the live registry, found by `DoesPackageExist`, and loaded from IoStore or as an uncooked file.
 
+## Conflict check
+
+In the editor (not in commandlets), Suzie checks the project content once startup completes. Every `.uasset`/`.umap` under `<Project>\Content` and `<Project>\Plugins` that maps to a package path is looked up in the mounted containers, with the filter applied:
+
+- **Package conflict:** a project package at the path of a visible game package. The editor loads the project package (loose files take precedence in the editor), while a cook records the path as base game and keeps the game package. Fix: hide the game package (All except selected) so the project package becomes its replacement, or move the project asset. A project package at the path of a hidden game package is a replacement, not a conflict.
+- **Mount conflict:** an enabled plugin with content that has the name of a game plugin. It takes the mount point `/<Name>/`, so the game plugin's root is not mapped to the project and project files placed for it are not packages (they are not counted).
+
+Log: `Asset Loader: checked <n> project packages in <s> s, <n> conflict with visible game packages, <n> project plugins take a game plugin's mount point.`, then one warning per conflict (at most 100 package lines). In an interactive editor the conflicts also go to the message log page **Asset Loader** with a notification. `Suzie.AssetLoader.Conflicts` runs the check again and writes to the log only. Folders named `Binaries`, `Intermediate`, `Saved`, `Source`, `Config`, `Resources`, `Shaders`, `Tools`, `ThirdParty` or starting with `.` are not searched.
+
 ## Containers
 
 The profile's `[Containers] VanillaList` names a file (DBD: `vanilla_containers.txt`, the 307 `pakchunk<n>-Windows` containers of the unmodified game) with one container file name without extension per line. With such a list, a `.pak` (and the IoStore container of the same name) in the game's Paks folder or one of its subfolders is mounted only when its name is listed, unless `MountNonVanillaContainers=true` or `-ModkitAllContainers`. `global.utoc` and containers outside the game's Paks folder are never filtered. Log lines: `Modkit: vanilla container list '<file>': <n> containers.`, per skipped file `Modkit: skipping non-vanilla container <file>.` and a summary with the count.
