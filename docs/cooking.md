@@ -26,6 +26,20 @@ Shader code: with `bShareMaterialShaderCode=False` in the project's `Config/Defa
 
 Log line: `Modkit: <n> packages from mounted containers recorded as base game (<s> skipped: no mount point), <ms> ms.` (DBD 10.2.2: 185028 packages, 0 skipped, about 3 s.)
 
+## Cook check
+
+Suzie lists the project packages a cook leaves out. Every `.uasset`/`.umap` under `<Project>\Content` and `<Project>\Plugins` falls in one of:
+
+- **at the path of a visible game package:** recorded as base game, the cook keeps the game package (the same test as the startup [conflict check](asset-loader.md#conflict-check));
+- **not under a mount point:** the file has no package path (for example a `Content` folder under `Plugins` with no plugin or game plugin root behind it);
+- **outside the cook scope:** not a `.uasset` inside the default scope (`Modkit::GetDefaultCookDirectories`, the rule under [From the editor](#from-the-editor)), not under a "Directories to never cook" entry, and not reached through the asset registry's package dependencies (hard and soft) from the in-scope project packages. Maps count as outside the scope unless something references them; so does the content of a project plugin with its own `.uplugin`;
+- otherwise it cooks.
+
+- Editor: `Cook Content` and `Package Project` broadcast `Modkit::OnPrepareContent` right before they start UAT. When packages are left out, the list goes to the message log page **Asset Loader** and a modal dialog shows the counts; the cook starts when the dialog is closed. Without `-unattended` only.
+- Cook commandlet: at `UE::Cook::FDelegates::CookStarted` of a cook by the book, the check writes to the log. With `-MAP`, `-PACKAGE`, `-COOKDIR` or `-COOKALL` the scope is the request, so only the first two causes are reported.
+- Log: `Cook check: <n> project packages, <c> will cook, <b> at the path of a visible game package, <u> not under a mount point, <o> outside the cook scope and not referenced, <s> s.`, then one `Not cooked: ...` warning per package (at most 100 per cause).
+- `Suzie.AssetLoader.CookCheck [interactive]` runs the editor's check; `interactive` adds the message log and the dialog.
+
 ## Base game packages
 
 `UCookOnTheFlyServer::RecordModkitMountedPackagesAsBaseGame` (`CookOnTheFlyServer.cpp`) runs at the start of a cook by the book when `Modkit::IsActive()`:
