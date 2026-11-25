@@ -143,7 +143,7 @@ CVar `r.CookedShaders.GuardCookedMaterials`: -1 automatic (on when a shader libr
 
 `Suzie.GenerateNativeTypes` (no argument), `Suzie.VerifyNativeTypes` (no argument; compares each generated type's live property list, sizes and offsets with the jmap), `Suzie.DumpClass <class path>`, `Suzie.DumpAll <file>` (canonical golden dump), `Suzie.TagInfo [tag...|refresh]`. `Suzie.TagInfo refresh` runs `EditorRefreshGameplayTagTree` and prints the tag count; it probes no tags.
 
-Asset Loader: `Suzie.AssetLoader.Open` (the window), `Suzie.AssetLoader.Closure <long package name>` (dependency closure), `Suzie.AssetFilter [<package>...]` (filter state per package); [asset-loader.md](asset-loader.md).
+Asset Loader: `Suzie.AssetLoader.Open` (the window), `Suzie.AssetLoader.Closure <long package name>` (dependency closure), `Suzie.AssetFilter [<package>...]` (filter state per package), `Suzie.MountedAssetCue [<package>...]` (mounted asset stripe per package); [asset-loader.md](asset-loader.md).
 
 References: `Suzie.References <long package name>`, `Suzie.References.Refine`, `Suzie.References.Check`, `Suzie.References.Stats`; [references.md](references.md).
 
