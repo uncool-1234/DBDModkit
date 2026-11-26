@@ -51,6 +51,7 @@ Present state of gaps; nothing here is a plan.
 ## Assets and editors
 
 - Cooked Blueprints, AnimBPs and Widgets open as class-defaults Details tabs only: no Widget Designer, no graph editors (no Blueprint asset exists in cooked data).
+- A widget recreation ([widget-recreation.md](widget-recreation.md)) has empty graphs: the original's logic, its widget property bindings and its interface events are not recreated. Animations of recreations have not been checked in the Widget Designer.
 - Cooked animations (AnimSequence, AnimMontage) have no animation data model. Persona plays them, but its timeline shows no curve, attribute or additive tracks. The curve and bone track edit actions (Remove Curves, Delete All Curves, add curve or metadata, Remove Bone Tracks, Re-zero) do nothing on them. Other Persona tools that read the data model (find and replace curves, the curve editor tab) are not guarded.
 - The mounted asset stripe is drawn in the new Content Browser style only, not at the Tiny thumbnail size (which has no name area), and not in list or column views whose Type column is hidden.
 - Cooked skeletal meshes report no mesh description; the Persona LOD menu shows them as generated.

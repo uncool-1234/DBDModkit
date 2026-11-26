@@ -147,6 +147,8 @@ Asset Loader: `Suzie.AssetLoader.Open` (the window), `Suzie.AssetLoader.Closure 
 
 References: `Suzie.References <long package name>`, `Suzie.References.Refine`, `Suzie.References.Check`, `Suzie.References.Stats`; [references.md](references.md).
 
+Widget recreation: `Suzie.RecreateWidget <source> <destination package> [save]`, `Suzie.CompareWidgetRecreation <source> <destination asset>`; [widget-recreation.md](widget-recreation.md).
+
 
 ## Project requirements
 
