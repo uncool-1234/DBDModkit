@@ -173,6 +173,15 @@ r.DBuffer=False
 
 The four `r.` settings are required: the game cooked no permutations for static lighting, stationary skylight, low quality lightmaps or DBuffer. Without them, materials count as incomplete ([cooked-materials-shaders.md](cooked-materials-shaders.md)). `r.Shaders.RemoveUnusedInterpolators=1` matches how the game's shaders are compiled: pipeline shaders drop the vertex outputs the next stage does not read, so cooked pipeline shaders have the game's bytecode ([cooked-materials-shaders.md](cooked-materials-shaders.md#custom-pass-shader-types)). The project template `Config\DefaultEngine.ini` holds them.
 
+The template `Config\DefaultEngine.ini` also carries these settings from the game's own `DefaultEngine.ini` (in `pakchunk4-Windows.pak`):
+
+- `[/Script/Engine.CollisionProfile]`, the whole section: the 18 named trace channels, the collision profiles and their redirects, so cooked collision settings show the game's channel and profile names.
+- `[/Script/Engine.PhysicsSettings]`, the whole section, including the physical surface names that cooked physical materials refer to by index.
+- `[/Script/Engine.RendererSettings]`: the game's renderer keys apart from the mobile, OpenGL, VR, scalability level and PSO cache keys. `r.SupportSkyAtmosphere=False` sets `PROJECT_SUPPORT_SKY_ATMOSPHERE=0` in the base pass shaders, as in the game's build, and the editor renders no sky atmosphere.
+- `[/Script/Engine.UserInterfaceSettings]`: `UIScaleRule`, `UIScaleCurve`, `DesignScreenSize`, `ApplicationScale`, `bAllowHighDPIInGameMode`, `RenderFocusRule`, so widgets preview with the game's DPI scaling.
+
+The game's `[CoreRedirects]`, its engine class overrides, and its DDC, online and platform sections are not in the template. The game ships no `DefaultEditor.ini`.
+
 `Config/DefaultGame.ini` must contain:
 
 ```ini

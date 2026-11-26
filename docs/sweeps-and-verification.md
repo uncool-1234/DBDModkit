@@ -24,7 +24,7 @@ Asset lists: `Profiles/DBD/sweeps/blueprints_531.list`, `materials_200.list`, `p
 - Generation summary: 1,099 new + 20 existing enums, 2,571 structs, 7,592 classes, 14,459 functions; overrides 50 types / 160 shadow properties / 0 skipped.
 - Golden dump: no difference to `data/golden/golden.txt.gz` (`golden_diff.py`).
 - Blueprint sweep (531 assets): CLEAN >= 529, DIRTY <= 2 (`BP_ST_Basement01`, `BP_TL_St_2x2_Shrine_Hti`), CRASH 0.
-- Material sweep (200): PASS 200. Plugin materials (100): PASS 100.
+- Material sweep (200): PASS 200 (nothing visible 42). Plugin materials (100): PASS 100 (nothing visible 12). With `r.SupportSkyAtmosphere=False` the capture background is black, so a material that outputs black counts as nothing visible although it is drawn.
 - DataTable sweep: all sampled tables load.
 - Mount: 307 + 307 containers, 96,267 registry assets, 238 plugin content roots, shader libraries Global 4,741 and DeadByDaylight 164,124 shaders.
 
