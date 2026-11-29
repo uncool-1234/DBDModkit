@@ -28,6 +28,11 @@ Present state of gaps; nothing here is a plan.
 - Enums with a 2, 4 or 8 byte underlying type are plain integer pins without an enum dropdown. Unsigned 32 and 64 bit values show as signed.
 - The Set Property By Name nodes do not handle unsigned integers or enums wider than a byte; on such a property they do nothing.
 - Assets that use members exposed by the Blueprint exposure settings report compile errors in an editor where the settings are off.
+- Game functions carry no metadata other than the `WorldContext`, `Latent`/`LatentInfo` and `ExposeOnSpawn` entries derived at generation ([native-type-generation.md](native-type-generation.md#builders)): Target pins are not defaulted to self, helper pins (`HidePin`, `InternalUseParam`) are visible, enum and bool parameters do not expand into exec pins, and private, protected, internal and deprecated functions are listed like public ones. Functions of cooked Blueprints carry no metadata.
+- Enums with a value outside 0 to 255 cannot be Blueprint variable types.
+- Interface-filtered class pickers list a cooked Blueprint class only once it is loaded (cooked asset registry entries do not record implemented interfaces).
+- Members of a cooked Blueprint class appear in the node picker once the class is loaded.
+- "Edit Parent Class" does nothing in a child Blueprint of a cooked class, and the "Replicated Blueprint" Content Browser filter never matches a cooked Blueprint.
 
 ## Schema
 
