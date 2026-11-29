@@ -90,7 +90,7 @@ Every game mesh shader map holds the pipelines `CustomNoDepthPipeline` (`TCustom
 
 - Scalar, vector and texture overrides on a MIC with a cooked parent need no permutation and no compile: values come from the MIC overrides, then the parent chain, then the cooked default value blob; textures come from the cooked referenced textures.
 - Static switch and base property overrides need a permutation the cooked data cannot supply and are blocked for cooked parents (`IsStaticPermutationAllowedForCandidateParent`).
-- The MIC editor lists all parameters of a cooked parent under "Global Scalar/Vector/Texture Parameters"; cooked data carries no group names. A cooked UMaterial opens in the Material Editor as a root node only (no expression graph).
+- The MIC editor lists all parameters of a cooked parent under "Global Scalar/Vector/Texture Parameters"; cooked data carries no group names. A cooked UMaterial opens in the Material Editor as a root node only (no expression graph). The editor's graph and details work on a transient duplicate of the material; for a cooked material (`IsCookedWithoutEditorSource`) the preview viewports render the original instead (`FMaterialEditor::GetPreviewRenderMaterial`), because only the original holds the inline shader map.
 - Every cooked `MaterialInstance` export ends with an int32 count and raw variant configurators; the `dbd.material_instance_trailing_variants` post-serialize handler reads them.
 
 ## Tools
