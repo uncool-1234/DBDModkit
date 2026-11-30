@@ -20,6 +20,7 @@ namespace
 	const FName GMapGeneratorSection(TEXT("DBDMapGenerator"));
 	FDelegateHandle GStartupHandle;
 	IConsoleObject* GGenerateCommand = nullptr;
+	IConsoleObject* GOpenCommand = nullptr;
 
 	void RegisterToolbarButton()
 	{
@@ -69,10 +70,19 @@ public:
 			TEXT("DBD.MapGenerator.Generate"),
 			TEXT("Generates a level: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low]"),
 			FConsoleCommandWithArgsDelegate::CreateStatic(&GenerateFromConsole));
+		GOpenCommand = IConsoleManager::Get().RegisterConsoleCommand(
+			TEXT("DBD.MapGenerator.Open"),
+			TEXT("Opens the Map Generator window."),
+			FConsoleCommandDelegate::CreateStatic(&OpenMapGeneratorWindow));
 	}
 
 	virtual void ShutdownModule() override
 	{
+		if (GOpenCommand)
+		{
+			IConsoleManager::Get().UnregisterConsoleObject(GOpenCommand);
+			GOpenCommand = nullptr;
+		}
 		if (GGenerateCommand)
 		{
 			IConsoleManager::Get().UnregisterConsoleObject(GGenerateCommand);

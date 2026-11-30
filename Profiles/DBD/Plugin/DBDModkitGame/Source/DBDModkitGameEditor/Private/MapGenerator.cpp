@@ -442,20 +442,53 @@ namespace
 		return Candidates;
 	}
 
-	// The first stage with candidates; empty when no stage has any.
-	TArray<FCandidate> ResolveCell(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, EStage& OutStage)
+	TArray<FCandidate> KeepLargestFootprint(const TArray<FCandidate>& Candidates)
 	{
-		TArray<FCandidate> Candidates;
+		int32 LargestArea = 0;
+		for (const FCandidate& Candidate : Candidates)
+		{
+			LargestArea = FMath::Max(LargestArea, Candidate.BlockWidth * Candidate.BlockHeight);
+		}
+		return Candidates.FilterByPredicate([LargestArea](const FCandidate& Candidate) { return Candidate.BlockWidth * Candidate.BlockHeight == LargestArea; });
+	}
+
+	bool IsExhausted(const FTileEntry& Tile)
+	{
+		return Tile.MaximumCount > 0 && Tile.Spawned >= Tile.MaximumCount;
+	}
+
+	// Candidates of the first relaxation stage that has a tile within its MaximumCount, reduced to the largest footprint that fits.
+	// When every stage only has exhausted tiles, the first stage with candidates is used and OutOverMax is set. Empty when no stage has any.
+	TArray<FCandidate> ResolveCell(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, EStage& OutStage, bool& OutOverMax)
+	{
+		OutOverMax = false;
+		bool bHaveFallback = false;
+		TArray<FCandidate> Fallback;
+		EStage FallbackStage = EStage::Full;
 		for (int32 StageIndex = 0; StageIndex < 4; ++StageIndex)
 		{
-			OutStage = static_cast<EStage>(StageIndex);
-			Candidates = CollectCandidates(Catalogue, Cells, Covered, MapWidth, MapHeight, X, Y, OutStage);
+			const EStage Stage = static_cast<EStage>(StageIndex);
+			TArray<FCandidate> Candidates = CollectCandidates(Catalogue, Cells, Covered, MapWidth, MapHeight, X, Y, Stage);
+			if (Candidates.IsEmpty())
+			{
+				continue;
+			}
+			if (!bHaveFallback)
+			{
+				bHaveFallback = true;
+				Fallback = Candidates;
+				FallbackStage = Stage;
+			}
+			Candidates.RemoveAll([&Catalogue](const FCandidate& Candidate) { return IsExhausted(Catalogue[Candidate.TileIndex]); });
 			if (Candidates.Num() > 0)
 			{
-				break;
+				OutStage = Stage;
+				return KeepLargestFootprint(Candidates);
 			}
 		}
-		return Candidates;
+		OutStage = FallbackStage;
+		OutOverMax = bHaveFallback;
+		return KeepLargestFootprint(Fallback);
 	}
 
 	bool FindLightClass(const FString& ThemeName, bool bLowLighting, UClass*& OutClass)
@@ -631,6 +664,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	int32 UnmappedFlipCount = 0;
 	int32 CoveredCount = 0;
 	int32 UnresolvedCount = 0;
+	int32 OverMaxCount = 0;
 
 	for (int32 Y = 0; Y < MapHeight; ++Y)
 	{
@@ -644,7 +678,8 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 			}
 
 			EStage Stage = EStage::Full;
-			TArray<FCandidate> Candidates = ResolveCell(Spawnable, Cells, Covered, MapWidth, MapHeight, X, Y, Stage);
+			bool bOverMax = false;
+			TArray<FCandidate> Candidates = ResolveCell(Spawnable, Cells, Covered, MapWidth, MapHeight, X, Y, Stage, bOverMax);
 			if (Candidates.IsEmpty())
 			{
 				++UnresolvedCount;
@@ -659,18 +694,9 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 			default: break;
 			}
 
-			TArray<FCandidate> Available;
-			for (const FCandidate& Candidate : Candidates)
+			if (bOverMax)
 			{
-				const FTileEntry& Tile = Spawnable[Candidate.TileIndex];
-				if (Tile.MaximumCount <= 0 || Tile.Spawned < Tile.MaximumCount)
-				{
-					Available.Add(Candidate);
-				}
-			}
-			if (Available.Num() > 0)
-			{
-				Candidates = MoveTemp(Available);
+				++OverMaxCount;
 			}
 
 			const FCandidate Picked = Candidates[Stream.RandRange(0, Candidates.Num() - 1)];
@@ -706,6 +732,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 			CoveredCount += Placement.BlockWidth * Placement.BlockHeight;
 			++Spawnable[Picked.TileIndex].Spawned;
 			Placements.Add(Placement);
+			UE_LOG(LogDbdMapGenerator, Verbose, TEXT("Map Generator: place %s at %d,%d size %dx%d yaw %d"), *Spawnable[Picked.TileIndex].Name, X, Y, Placement.BlockWidth, Placement.BlockHeight, Placement.Yaw);
 		}
 	}
 
@@ -763,8 +790,8 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	UE_LOG(LogDbdMapGenerator, Log,
-		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d relaxed=%d/%d/%d unmappedFlip=%d unknownPath=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
-		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), CoveredCount, UnresolvedCount,
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d overMax=%d relaxed=%d/%d/%d unmappedFlip=%d unknownPath=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), CoveredCount, UnresolvedCount, OverMaxCount,
 		RelaxedDropDensity, RelaxedDropPath, RelaxedTypeNumber, UnmappedFlipCount, UnknownPathCount, *LightingSummary,
 		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
 	return true;
