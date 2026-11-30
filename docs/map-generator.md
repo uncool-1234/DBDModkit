@@ -9,7 +9,7 @@ An editor tool of the `DBDModkitGame` plugin (module `DBDModkitGameEditor`, `Pro
 - Console: `DBD.MapGenerator.Open` opens the window. `DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackage> [Low] [NoElements]` generates without dialogs and overwrites an existing package; for example `DBD.MapGenerator.Generate /Game/ProceduralLevelGeneration/TiledMaps/Completed/02-Junkyard/Jnk_Garage.Jnk_Garage 1 /Game/GeneratedMaps/Jnk_Garage`.
 - Output: a new blank map is built, saved to the output package (`<Project>\Content\GeneratedMaps\<Name>.umap` by default) and stays open. The same tilemap and seed give the same map (the summary line's `hash` covers the ordered tile list).
 - Log: category `LogDbdMapGenerator`. One summary line per run:
-  `Map Generator: <TileMap> seed=<n> theme=<Name> cells=<n> placed=<tiles> covered=<cells> unresolved=<cells> overMax=<n> relaxed=<b>/<c>/<d> unmappedFlip=<n> unknownPath=<n> elements=<n> elementTypes=<n> skippedSpawners=<n> lighting=<class> backdrop=<ok|failed> hash=<8 hex> saved=<package>`.
+  `Map Generator: <TileMap> seed=<n> theme=<Name> cells=<n> placed=<tiles> covered=<cells> unresolved=<cells> overMax=<n> relaxed=<b>/<c>/<d> unmappedFlip=<n> unknownPath=<n> elements=<n> elementTypes=<n> skippedSpawners=<n> depthOnlyHidden=<n> lighting=<class> backdrop=<ok|failed> hash=<8 hex> saved=<package>`.
   One `Warning` line per unresolved cell, one `element <Type> target=<n> spawners=<n> spawned=<n> assumed=<0|1> short=<n>` line per element kind, and `Log LogDbdMapGenerator Verbose` adds one line per placed tile.
 
 ## Data it reads
@@ -36,6 +36,7 @@ All game data comes from the mounted containers through the asset registry and r
 - One cell is 1600 units (`ProceduralGenerationData.ProceduralTileWidth`). The grid is centred on the world origin: cell (x, y) is at ((x + 0.5 - W/2) * 1600, (y + 0.5 - H/2) * 1600, 0), a multi-cell tile at the centre of its block. Tilemap X maps to world X and tilemap Y to world Y.
 - Yaw of a cell with a path shape comes from the flip bits of its `Paths` cell: none 0, horizontal+diagonal 90, horizontal+vertical 180, vertical+diagonal 270; other combinations give 0 (`unmappedFlip`). With this mapping the fence arms of the border tiles of `Jnk_Garage` all end at a neighbouring fence tile. A cell without a path shape gets a random multiple of 90; a swapped multi-cell block adds 90.
 - Tile actors are labelled `<TileName>_<x>_<y>` in the folder `Tiles`.
+- Primitive components of the spawned actors that have `bRenderInMainPass` off (navigation helper meshes, shadow planes, aura outline meshes) get `bRenderInDepthPass` off as well: depth alone would hide the surface they overlap. Custom depth stays as it is. The summary line counts them as `depthOnlyHidden`.
 
 ## Gameplay elements
 
