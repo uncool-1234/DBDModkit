@@ -12,6 +12,7 @@ struct FMapGeneratorSettings
 	FString OutputPackage;
 	bool bLowLighting = false;
 	bool bPopulateElements = true;
+	bool bPlaytest = true;
 };
 
 // Builds the level described by Settings, makes it the editor's current world and saves it to Settings.OutputPackage.
