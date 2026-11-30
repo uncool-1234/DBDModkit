@@ -13,6 +13,7 @@
 #include "PaperTileMap.h"
 #include "Styling/AppStyle.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SSearchBox.h"
@@ -151,6 +152,17 @@ public:
 								return FText::FromString(SelectedQuality.IsValid() ? *SelectedQuality : FString());
 							})
 						]
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.f, 0.f, 0.f, 6.f)
+				[
+					SNew(SCheckBox)
+					.IsChecked_Lambda([this]() { return bPopulateElements ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bPopulateElements = State == ECheckBoxState::Checked; })
+					[
+						SNew(STextBlock).Text(LOCTEXT("ElementsLabel", "Populate gameplay elements (generators, hooks, pallets, ...)"))
 					]
 				]
 				+ SVerticalBox::Slot()
@@ -329,6 +341,7 @@ private:
 		Settings.Seed = Seed;
 		Settings.OutputPackage = Output;
 		Settings.bLowLighting = SelectedQuality.IsValid() && *SelectedQuality == LowQualityLabel;
+		Settings.bPopulateElements = bPopulateElements;
 
 		FString Error;
 		bool bGenerated = false;
@@ -359,6 +372,7 @@ private:
 	FString SearchText;
 	int32 Seed = 1;
 	bool bOutputEdited = false;
+	bool bPopulateElements = true;
 	bool bSettingOutput = false;
 	FText Status;
 };

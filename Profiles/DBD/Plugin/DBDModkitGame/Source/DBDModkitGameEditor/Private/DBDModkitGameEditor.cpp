@@ -43,14 +43,18 @@ namespace
 	{
 		if (Args.Num() < 3)
 		{
-			UE_LOG(LogDbdMapGenerator, Error, TEXT("Usage: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low]"));
+			UE_LOG(LogDbdMapGenerator, Error, TEXT("Usage: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low] [NoElements]"));
 			return;
 		}
 		FMapGeneratorSettings Settings;
 		Settings.TileMap = FSoftObjectPath(Args[0]);
 		Settings.Seed = FCString::Atoi(*Args[1]);
 		Settings.OutputPackage = Args[2];
-		Settings.bLowLighting = Args.Num() > 3 && Args[3].Equals(TEXT("Low"), ESearchCase::IgnoreCase);
+		for (int32 ArgIndex = 3; ArgIndex < Args.Num(); ++ArgIndex)
+		{
+			Settings.bLowLighting |= Args[ArgIndex].Equals(TEXT("Low"), ESearchCase::IgnoreCase);
+			Settings.bPopulateElements &= !Args[ArgIndex].Equals(TEXT("NoElements"), ESearchCase::IgnoreCase);
+		}
 		FString Error;
 		GenerateMap(Settings, Error);
 	}
@@ -68,7 +72,7 @@ public:
 		GStartupHandle = UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateStatic(&RegisterToolbarButton));
 		GGenerateCommand = IConsoleManager::Get().RegisterConsoleCommand(
 			TEXT("DBD.MapGenerator.Generate"),
-			TEXT("Generates a level: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low]"),
+			TEXT("Generates a level: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low] [NoElements]"),
 			FConsoleCommandWithArgsDelegate::CreateStatic(&GenerateFromConsole));
 		GOpenCommand = IConsoleManager::Get().RegisterConsoleCommand(
 			TEXT("DBD.MapGenerator.Open"),

@@ -1,12 +1,14 @@
 #include "MapGenerator.h"
 #include "CoreMinimal.h"
 
+#include "Algo/StableSort.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "CoreGlobals.h"
 #include "Editor.h"
 #include "EditorLevelUtils.h"
 #include "Engine/Blueprint.h"
+#include "Components/SceneComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/DataTable.h"
 #include "Engine/LevelStreamingAlwaysLoaded.h"
@@ -34,6 +36,9 @@ namespace
 	const TCHAR* CommonTilePath = TEXT("00-Common");
 	const TCHAR* ParadisePackage = TEXT("/Game/Maps/Paradise");
 	const TCHAR* TilesFolder = TEXT("Tiles");
+	const TCHAR* ElementsFolder = TEXT("Elements");
+	const TCHAR* MapsTableName = TEXT("ProceduralMaps");
+	const TCHAR* GenerationDataPackage = TEXT("/Game/ProceduralLevelGeneration/ProceduralGenerationData");
 	const TCHAR* LightingFolder = TEXT("Lighting");
 	const TCHAR* BaseLayerName = TEXT("Base");
 	const TCHAR* NumbersLayerName = TEXT("Numbers");
@@ -533,6 +538,367 @@ namespace
 		return false;
 	}
 
+	struct FElementSpawner
+	{
+		USceneComponent* Component = nullptr;
+		FString TypeName;
+		TArray<TPair<FSoftObjectPath, float>> Elements;
+		bool bActivatedByDefault = true;
+		int32 Tier = 0;
+	};
+
+	struct FPopulationEntry
+	{
+		FString TypeName;
+		FString SpawnPointType;
+		FSoftObjectPath Blueprint;
+		int32 Min = 0;
+		int32 Max = 0;
+	};
+
+	struct FElementStats
+	{
+		int32 Spawned = 0;
+		int32 TypeCount = 0;
+		int32 SkippedSpawners = 0;
+	};
+
+	// Enum value name of an enum or byte property without the "EnumName::" prefix.
+	bool ReadEnumNameField(const UStruct* Struct, const void* Container, const TCHAR* Field, FString& Out)
+	{
+		const FProperty* Prop = Struct->FindPropertyByName(FName(Field));
+		if (!Prop)
+		{
+			return false;
+		}
+		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
+		const UEnum* Enum = nullptr;
+		int64 Number = 0;
+		if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Prop))
+		{
+			Enum = EnumProp->GetEnum();
+			Number = EnumProp->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value);
+		}
+		else if (const FByteProperty* ByteProp = CastField<FByteProperty>(Prop))
+		{
+			Enum = ByteProp->Enum;
+			Number = ByteProp->GetPropertyValue(Value);
+		}
+		if (!Enum)
+		{
+			return false;
+		}
+		Out = Enum->GetNameStringByValue(Number);
+		int32 Separator = INDEX_NONE;
+		if (Out.FindLastChar(TEXT(':'), Separator))
+		{
+			Out.MidInline(Separator + 1);
+		}
+		return true;
+	}
+
+	bool ReadBoolField(const UStruct* Struct, const void* Container, const TCHAR* Field, bool& Out)
+	{
+		const FBoolProperty* Prop = CastField<FBoolProperty>(Struct->FindPropertyByName(FName(Field)));
+		if (!Prop)
+		{
+			return false;
+		}
+		Out = Prop->GetPropertyValue(Prop->ContainerPtrToValuePtr<void>(Container));
+		return true;
+	}
+
+	bool ReadSoftPathField(const UStruct* Struct, const void* Container, const TCHAR* Field, FSoftObjectPath& Out)
+	{
+		const FSoftObjectProperty* Prop = CastField<FSoftObjectProperty>(Struct->FindPropertyByName(FName(Field)));
+		if (!Prop)
+		{
+			return false;
+		}
+		Out = static_cast<const FSoftObjectPtr*>(Prop->ContainerPtrToValuePtr<void>(Container))->ToSoftObjectPath();
+		return true;
+	}
+
+	// Calls Visit(StructType, ElementPtr) for each element of an array-of-struct property.
+	template <typename FVisit>
+	void ForEachStructElement(const UStruct* Struct, const void* Container, const TCHAR* Field, FVisit Visit)
+	{
+		const FArrayProperty* ArrayProp = CastField<FArrayProperty>(Struct->FindPropertyByName(FName(Field)));
+		const FStructProperty* InnerProp = ArrayProp ? CastField<FStructProperty>(ArrayProp->Inner) : nullptr;
+		if (!InnerProp)
+		{
+			return;
+		}
+		FScriptArrayHelper Helper(ArrayProp, ArrayProp->ContainerPtrToValuePtr<void>(Container));
+		for (int32 Index = 0; Index < Helper.Num(); ++Index)
+		{
+			Visit(InnerProp->Struct, Helper.GetRawPtr(Index));
+		}
+	}
+
+	TArray<FPopulationEntry> ReadPopulationEntries(const UObject* Data, const TCHAR* Field)
+	{
+		TArray<FPopulationEntry> Entries;
+		ForEachStructElement(Data->GetClass(), Data, Field, [&Entries](const UStruct* Struct, const void* Element)
+		{
+			FPopulationEntry Entry;
+			ReadEnumNameField(Struct, Element, TEXT("Type"), Entry.TypeName);
+			ReadEnumNameField(Struct, Element, TEXT("TileSpawnPointType"), Entry.SpawnPointType);
+			ReadSoftPathField(Struct, Element, TEXT("GameplayElementBlueprint"), Entry.Blueprint);
+			int64 Value = 0;
+			if (ReadIntField(Struct, Element, TEXT("MinPopulation"), Value)) Entry.Min = static_cast<int32>(Value);
+			if (ReadIntField(Struct, Element, TEXT("MaxPopulation"), Value)) Entry.Max = static_cast<int32>(Value);
+			Entries.Add(MoveTemp(Entry));
+		});
+		return Entries;
+	}
+
+	// Integer count fields of the tilemap's row in the ProceduralMaps table.
+	bool ReadMapRow(const FString& TileMapName, TMap<FString, int64>& OutFields)
+	{
+		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), TEXT("/Game/Data"), MapsTableName))
+		{
+			const UDataTable* Table = Cast<UDataTable>(TableAsset.GetAsset());
+			if (!Table || !Table->GetRowStruct())
+			{
+				continue;
+			}
+			uint8* const* Row = Table->GetRowMap().Find(FName(*TileMapName));
+			if (!Row)
+			{
+				continue;
+			}
+			for (const TCHAR* Field : { TEXT("HookMinCount"), TEXT("HookMaxCount"), TEXT("BookShelvesMinCount"), TEXT("BookShelvesMaxCount"), TEXT("LivingWorldObjectsMinCount"), TEXT("LivingWorldObjectsMaxCount") })
+			{
+				int64 Value = 0;
+				if (ReadIntField(Table->GetRowStruct(), *Row, Field, Value))
+				{
+					OutFields.Add(Field, Value);
+				}
+			}
+			return true;
+		}
+		return false;
+	}
+
+	void SpawnElement(UWorld* World, UClass* Class, const FTransform& Transform, const FString& TypeName, int32 Index)
+	{
+		FActorSpawnParameters SpawnParameters;
+		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (AActor* Actor = World->SpawnActor<AActor>(Class, Transform, SpawnParameters))
+		{
+			Actor->SetActorLabel(FString::Printf(TEXT("%s_%d"), *TypeName, Index));
+			Actor->SetFolderPath(FName(FString(ElementsFolder) / TypeName));
+		}
+		else
+		{
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: spawning element %s_%d (%s) failed"), *TypeName, Index, *Class->GetName());
+		}
+	}
+
+	template <typename T>
+	void ShuffleWithStream(TArray<T>& Items, FRandomStream& Stream)
+	{
+		for (int32 Index = Items.Num() - 1; Index > 0; --Index)
+		{
+			Items.Swap(Index, Stream.RandRange(0, Index));
+		}
+	}
+
+	// Spawns the gameplay elements of the ActorSpawner and TileSpawnPoint components of the tile actors.
+	FElementStats PopulateElements(UWorld* World, const TArray<AActor*>& TileActors, const FString& TileMapName, FRandomStream& Stream)
+	{
+		FElementStats Stats;
+		UClass* SpawnerClass = LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ActorSpawner"));
+		UClass* SpawnPointClass = LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.TileSpawnPoint"));
+		if (!SpawnerClass || !SpawnPointClass)
+		{
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: ActorSpawner or TileSpawnPoint class is not loaded, no elements spawned"));
+			return Stats;
+		}
+
+		TMap<FString, TArray<FElementSpawner>> SpawnersByType;
+		TArray<USceneComponent*> SpawnPoints;
+		for (AActor* Tile : TileActors)
+		{
+			TArray<USceneComponent*> Components;
+			Tile->GetComponents(Components);
+			Components.Sort([](const USceneComponent& A, const USceneComponent& B) { return A.GetName() < B.GetName(); });
+			for (USceneComponent* Component : Components)
+			{
+				if (Component->IsA(SpawnPointClass))
+				{
+					SpawnPoints.Add(Component);
+				}
+				if (!Component->IsA(SpawnerClass))
+				{
+					continue;
+				}
+				FElementSpawner Spawner;
+				Spawner.Component = Component;
+				ReadEnumNameField(SpawnerClass, Component, TEXT("Type"), Spawner.TypeName);
+				ReadBoolField(SpawnerClass, Component, TEXT("ActivatedByDefault"), Spawner.bActivatedByDefault);
+				int64 Tier = 0;
+				if (ReadIntField(SpawnerClass, Component, TEXT("SpawnPriorityTier"), Tier)) Spawner.Tier = static_cast<int32>(Tier);
+				ForEachStructElement(SpawnerClass, Component, TEXT("ActivatedSceneElement"), [&Spawner](const UStruct* Struct, const void* Element)
+				{
+					FSoftObjectPath Path;
+					if (!ReadSoftPathField(Struct, Element, TEXT("SceneElement"), Path) || Path.IsNull())
+					{
+						return;
+					}
+					float Weight = 1.f;
+					if (const FNumericProperty* WeightProp = CastField<FNumericProperty>(Struct->FindPropertyByName(TEXT("Weight"))))
+					{
+						const void* Value = WeightProp->ContainerPtrToValuePtr<void>(Element);
+						Weight = WeightProp->IsFloatingPoint() ? static_cast<float>(WeightProp->GetFloatingPointPropertyValue(Value)) : static_cast<float>(WeightProp->GetSignedIntPropertyValue(Value));
+					}
+					Spawner.Elements.Add(TPair<FSoftObjectPath, float>(Path, FMath::Max(Weight, 0.f)));
+				});
+				if (Spawner.Elements.IsEmpty())
+				{
+					++Stats.SkippedSpawners;
+					continue;
+				}
+				SpawnersByType.FindOrAdd(Spawner.TypeName).Add(MoveTemp(Spawner));
+			}
+		}
+
+		TMap<FString, int64> MapRow;
+		ReadMapRow(TileMapName, MapRow);
+		TArray<FPopulationEntry> Population, Managed;
+		TArray<FAssetData> DataAssets;
+		FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+		AssetRegistryModule.Get().GetAssetsByPackageName(FName(GenerationDataPackage), DataAssets);
+		if (DataAssets.Num() > 0 && DataAssets[0].GetAsset())
+		{
+			Population = ReadPopulationEntries(DataAssets[0].GetAsset(), TEXT("ElementsPopulation"));
+			Managed = ReadPopulationEntries(DataAssets[0].GetAsset(), TEXT("ManagedElementsPopulation"));
+		}
+		else
+		{
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: %s not found, using spawner defaults"), GenerationDataPackage);
+		}
+
+		auto RowRange = [&MapRow](const TCHAR* MinField, const TCHAR* MaxField, int32& OutMin, int32& OutMax)
+		{
+			const int64* Min = MapRow.Find(MinField);
+			const int64* Max = MapRow.Find(MaxField);
+			if (Min && Max && *Min >= 0)
+			{
+				OutMin = static_cast<int32>(*Min);
+				OutMax = static_cast<int32>(FMath::Max(*Min, *Max));
+				return true;
+			}
+			return false;
+		};
+
+		TArray<FString> TypeNames;
+		SpawnersByType.GetKeys(TypeNames);
+		TypeNames.Sort();
+		for (const FString& TypeName : TypeNames)
+		{
+			TArray<FElementSpawner>& Spawners = SpawnersByType[TypeName];
+			int32 Min = 0, Max = 0;
+			bool bRanged = false;
+			if (TypeName == TEXT("MeatLocker_Small")) bRanged = RowRange(TEXT("HookMinCount"), TEXT("HookMaxCount"), Min, Max);
+			else if (TypeName == TEXT("Bookshelves")) bRanged = RowRange(TEXT("BookShelvesMinCount"), TEXT("BookShelvesMaxCount"), Min, Max);
+			else if (TypeName == TEXT("LivingWorldObjects")) bRanged = RowRange(TEXT("LivingWorldObjectsMinCount"), TEXT("LivingWorldObjectsMaxCount"), Min, Max);
+			if (!bRanged)
+			{
+				const FPopulationEntry* Entry = Managed.FindByPredicate([&TypeName](const FPopulationEntry& E) { return E.TypeName == TypeName; });
+				if (!Entry)
+				{
+					Entry = Population.FindByPredicate([&TypeName](const FPopulationEntry& E) { return E.TypeName == TypeName && E.SpawnPointType == TEXT("Unspecified"); });
+				}
+				if (Entry)
+				{
+					Min = Entry->Min;
+					Max = FMath::Max(Entry->Min, Entry->Max);
+					bRanged = true;
+				}
+			}
+
+			int32 Target = 0;
+			if (bRanged)
+			{
+				ShuffleWithStream(Spawners, Stream);
+				Algo::StableSort(Spawners, [](const FElementSpawner& A, const FElementSpawner& B) { return A.Tier > B.Tier; });
+				Target = FMath::Min(Stream.RandRange(Min, Max), Spawners.Num());
+			}
+			else
+			{
+				Spawners.RemoveAll([](const FElementSpawner& S) { return !S.bActivatedByDefault; });
+				Target = Spawners.Num();
+			}
+
+			int32 Spawned = 0;
+			for (int32 Index = 0; Index < Target; ++Index)
+			{
+				const FElementSpawner& Spawner = Spawners[Index];
+				float TotalWeight = 0.f;
+				for (const TPair<FSoftObjectPath, float>& Element : Spawner.Elements) TotalWeight += Element.Value;
+				float Roll = Stream.FRand() * TotalWeight;
+				const TPair<FSoftObjectPath, float>* Chosen = &Spawner.Elements.Last();
+				for (const TPair<FSoftObjectPath, float>& Element : Spawner.Elements)
+				{
+					if (Roll < Element.Value)
+					{
+						Chosen = &Element;
+						break;
+					}
+					Roll -= Element.Value;
+				}
+				UClass* Class = Cast<UClass>(Chosen->Key.TryLoad());
+				if (Class && Class->IsChildOf(AActor::StaticClass()))
+				{
+					SpawnElement(World, Class, Spawner.Component->GetComponentTransform(), TypeName, Spawned);
+					++Spawned;
+				}
+				else
+				{
+					UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: element class %s of %s did not load"), *Chosen->Key.ToString(), *TypeName);
+				}
+			}
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d"), *TypeName, Target, Spawners.Num(), Spawned);
+			Stats.Spawned += Spawned;
+			++Stats.TypeCount;
+		}
+
+		for (const FPopulationEntry& Entry : Population)
+		{
+			if (Entry.Blueprint.IsNull() || Entry.SpawnPointType == TEXT("Unspecified") || Entry.SpawnPointType == TEXT("Survivor") || Entry.SpawnPointType == TEXT("Killer"))
+			{
+				continue;
+			}
+			UClass* Class = Cast<UClass>(Entry.Blueprint.TryLoad());
+			if (!Class || !Class->IsChildOf(AActor::StaticClass()))
+			{
+				continue;
+			}
+			TArray<USceneComponent*> Matching;
+			for (USceneComponent* Point : SpawnPoints)
+			{
+				FString PointType;
+				if (ReadEnumNameField(SpawnPointClass, Point, TEXT("TileSpawnPointType"), PointType) && PointType == Entry.SpawnPointType)
+				{
+					Matching.Add(Point);
+				}
+			}
+			ShuffleWithStream(Matching, Stream);
+			const int32 Target = FMath::Min(Stream.RandRange(Entry.Min, FMath::Max(Entry.Min, Entry.Max)), Matching.Num());
+			const FString Name = FString(TEXT("SpawnPoint_")) + Entry.SpawnPointType;
+			for (int32 Index = 0; Index < Target; ++Index)
+			{
+				SpawnElement(World, Class, Matching[Index]->GetComponentTransform(), Name, Index);
+			}
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d"), *Name, Target, Matching.Num(), Target);
+			Stats.Spawned += Target;
+			++Stats.TypeCount;
+		}
+		return Stats;
+	}
+
 	uint32 HashPlacements(const TArray<FTileEntry>& Catalogue, const TArray<FPlacement>& Placements)
 	{
 		FString Joined;
@@ -746,6 +1112,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		return Fail(OutError, TEXT("Creating the new map failed"));
 	}
 
+	TArray<AActor*> TileActors;
 	for (const FPlacement& Placement : Placements)
 	{
 		const FTileEntry& Tile = Spawnable[Placement.TileIndex];
@@ -761,6 +1128,13 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		}
 		Actor->SetActorLabel(FString::Printf(TEXT("%s_%d_%d"), *Tile.Name, Placement.X, Placement.Y));
 		Actor->SetFolderPath(FName(TilesFolder));
+		TileActors.Add(Actor);
+	}
+
+	FElementStats ElementStats;
+	if (Settings.bPopulateElements)
+	{
+		ElementStats = PopulateElements(World, TileActors, TileMapName, Stream);
 	}
 
 	FString LightingSummary = TEXT("none");
@@ -792,9 +1166,9 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	UE_LOG(LogDbdMapGenerator, Log,
-		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d overMax=%d relaxed=%d/%d/%d unmappedFlip=%d unknownPath=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d overMax=%d relaxed=%d/%d/%d unmappedFlip=%d unknownPath=%d elements=%d elementTypes=%d skippedSpawners=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
 		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), CoveredCount, UnresolvedCount, OverMaxCount,
-		RelaxedDropDensity, RelaxedDropPath, RelaxedTypeNumber, UnmappedFlipCount, UnknownPathCount, *LightingSummary,
+		RelaxedDropDensity, RelaxedDropPath, RelaxedTypeNumber, UnmappedFlipCount, UnknownPathCount, ElementStats.Spawned, ElementStats.TypeCount, ElementStats.SkippedSpawners, *LightingSummary,
 		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
 	return true;
 }
