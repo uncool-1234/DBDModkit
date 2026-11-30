@@ -37,3 +37,5 @@ Asset lists: `Profiles/DBD/sweeps/blueprints_531.list`, `materials_200.list`, `p
 
 - `tools\check-suzie-layers.ps1`: no game or studio name in a tracked file of the Suzie repository (runs `Suzie-fork\Tools\check-layers.ps1 -Pattern <names>`); exit 1 on a hit.
 - Editor Python scripts run with `-ExecutePythonScript=<file>` (the editor exits after the script) or `-ExecCmds="py <file>"` (the editor stays open).
+- Ending an editor run that was started with `-ExecCmds="py <file>"`: a `quit` console command issued by that script does not close the editor; it stays open and idle. The script writes a marker file as its last step, and the launcher stops the editor process it started once the marker exists. Work the script finishes before the marker, such as saving a package, is complete on disk at that point.
+- After an editor exits normally, its process takes up to several minutes to end while Suzie's reference scan (`LogSuzie: Game references: scanned ...`) completes; a launcher waits for the process or stops it after the marker.
