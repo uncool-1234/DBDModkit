@@ -354,6 +354,8 @@ namespace
 	}
 
 	// Yaw of a path cell from its flip bits. False when the flip combination has no mapping.
+	// With this mapping the fence arms of the border tiles of Jnk_Garage all end at a neighbouring fence tile; the other seven combinations of
+	// quarter-turn offset and sign leave at most 44 of the 56 arms connected.
 	bool GetPathYaw(const FCellData& Cell, int32& OutYaw)
 	{
 		const int32 Flips = (Cell.bFlipH ? 4 : 0) | (Cell.bFlipV ? 2 : 0) | (Cell.bFlipD ? 1 : 0);
