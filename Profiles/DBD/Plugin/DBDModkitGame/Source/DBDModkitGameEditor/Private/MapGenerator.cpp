@@ -57,6 +57,7 @@ namespace
 	const TCHAR* NumbersLayerName = TEXT("Numbers");
 	const TCHAR* TypesLayerName = TEXT("Types");
 	const TCHAR* PathsLayerName = TEXT("Paths");
+	const TCHAR* BlockerTypeName = TEXT("Blocker");
 
 	// Enum values of the game (jmap enums ETileType, EDensity, EPathType). A layer index k holds the value k+1.
 	constexpr int32 TileTypeAny = 2;
@@ -93,6 +94,7 @@ namespace
 		FString AssetPath;
 		int32 Type = 0;
 		int32 Number = 0;
+		bool bAnyNumber = false; // a Blocker tile with a MaximumCount and no Number matches every cell Number
 		int32 Density = 0;
 		int32 Path = 0;
 		int32 Width = 1;
@@ -185,6 +187,51 @@ namespace
 		return true;
 	}
 
+	bool ReadBoolField(const UStruct* Struct, const void* Container, const TCHAR* Field, bool& Out)
+	{
+		const FBoolProperty* Prop = CastField<FBoolProperty>(Struct->FindPropertyByName(FName(Field)));
+		if (!Prop)
+		{
+			return false;
+		}
+		Out = Prop->GetPropertyValue(Prop->ContainerPtrToValuePtr<void>(Container));
+		return true;
+	}
+
+	// Enum value name of an enum or byte property without the "EnumName::" prefix.
+	bool ReadEnumNameField(const UStruct* Struct, const void* Container, const TCHAR* Field, FString& Out)
+	{
+		const FProperty* Prop = Struct->FindPropertyByName(FName(Field));
+		if (!Prop)
+		{
+			return false;
+		}
+		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
+		const UEnum* Enum = nullptr;
+		int64 Number = 0;
+		if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Prop))
+		{
+			Enum = EnumProp->GetEnum();
+			Number = EnumProp->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value);
+		}
+		else if (const FByteProperty* ByteProp = CastField<FByteProperty>(Prop))
+		{
+			Enum = ByteProp->Enum;
+			Number = ByteProp->GetPropertyValue(Value);
+		}
+		if (!Enum)
+		{
+			return false;
+		}
+		Out = Enum->GetNameStringByValue(Number);
+		int32 Separator = INDEX_NONE;
+		if (Out.FindLastChar(TEXT(':'), Separator))
+		{
+			Out.MidInline(Separator + 1);
+		}
+		return true;
+	}
+
 	// Asset data of every asset with the given name under the package path, base-game copies before DLC copies, then by package path.
 	TArray<FAssetData> FindAssetsByName(const UClass* Class, const TCHAR* PackagePath, const TCHAR* AssetName)
 	{
@@ -264,8 +311,9 @@ namespace
 		return Name.Contains(TEXT("Backup")) || Name.Contains(TEXT("backup")) || Name.Contains(TEXT("_OLD")) || Name.Contains(TEXT("_old"));
 	}
 
-	TArray<FTileEntry> BuildTileCatalogue(const TArray<FString>& TileFolders)
+	TArray<FTileEntry> BuildTileCatalogue(const TArray<FString>& TileFolders, int32& OutSkippedEvent)
 	{
+		OutSkippedEvent = 0;
 		TArray<FTileEntry> Catalogue;
 		UClass* TileClass = LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.Tile"));
 		if (!TileClass)
@@ -312,6 +360,14 @@ namespace
 			}
 
 			const void* Cdo = Class->GetDefaultObject();
+			bool bReplacement = false, bOutOfWorld = false;
+			ReadBoolField(Class, Cdo, TEXT("Replacement"), bReplacement);
+			ReadBoolField(Class, Cdo, TEXT("IsOutOfWorldTile"), bOutOfWorld);
+			if (bReplacement || bOutOfWorld)
+			{
+				++OutSkippedEvent;
+				continue;
+			}
 			FTileEntry Entry;
 			Entry.Class = Class;
 			Entry.Name = Name;
@@ -322,6 +378,9 @@ namespace
 			if (ReadIntField(Class, Cdo, TEXT("Path"), Value)) Entry.Path = static_cast<int32>(Value);
 			if (ReadIntField(Class, Cdo, TEXT("Number"), Value)) Entry.Number = static_cast<int32>(Value);
 			if (ReadIntField(Class, Cdo, TEXT("MaximumCount"), Value)) Entry.MaximumCount = static_cast<int32>(Value);
+			FString TypeName;
+			ReadEnumNameField(Class, Cdo, TEXT("Type"), TypeName);
+			Entry.bAnyNumber = Entry.Number == 0 && Entry.MaximumCount > 0 && TypeName == BlockerTypeName;
 			FVector2D Dimension(1.0, 1.0);
 			ReadVector2DField(Class, Cdo, TEXT("Dimension"), Dimension);
 			Entry.Width = FMath::Max(1, FMath::RoundToInt(Dimension.X));
@@ -433,7 +492,7 @@ namespace
 		for (int32 TileIndex = 0; TileIndex < Catalogue.Num(); ++TileIndex)
 		{
 			const FTileEntry& Tile = Catalogue[TileIndex];
-			if (!TypeMatches(Cell.Type, Tile.Type) || Tile.Number != Cell.Number)
+			if (!TypeMatches(Cell.Type, Tile.Type) || (!Tile.bAnyNumber && Tile.Number != Cell.Number))
 			{
 				continue;
 			}
@@ -578,40 +637,6 @@ namespace
 		int32 SkippedSpawners = 0;
 	};
 
-	// Enum value name of an enum or byte property without the "EnumName::" prefix.
-	bool ReadEnumNameField(const UStruct* Struct, const void* Container, const TCHAR* Field, FString& Out)
-	{
-		const FProperty* Prop = Struct->FindPropertyByName(FName(Field));
-		if (!Prop)
-		{
-			return false;
-		}
-		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
-		const UEnum* Enum = nullptr;
-		int64 Number = 0;
-		if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Prop))
-		{
-			Enum = EnumProp->GetEnum();
-			Number = EnumProp->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value);
-		}
-		else if (const FByteProperty* ByteProp = CastField<FByteProperty>(Prop))
-		{
-			Enum = ByteProp->Enum;
-			Number = ByteProp->GetPropertyValue(Value);
-		}
-		if (!Enum)
-		{
-			return false;
-		}
-		Out = Enum->GetNameStringByValue(Number);
-		int32 Separator = INDEX_NONE;
-		if (Out.FindLastChar(TEXT(':'), Separator))
-		{
-			Out.MidInline(Separator + 1);
-		}
-		return true;
-	}
-
 	bool ReadNumberField(const UStruct* Struct, const void* Container, const TCHAR* Field, double& Out)
 	{
 		const FNumericProperty* Prop = CastField<FNumericProperty>(Struct->FindPropertyByName(FName(Field)));
@@ -621,17 +646,6 @@ namespace
 		}
 		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
 		Out = Prop->IsFloatingPoint() ? Prop->GetFloatingPointPropertyValue(Value) : static_cast<double>(Prop->GetSignedIntPropertyValue(Value));
-		return true;
-	}
-
-	bool ReadBoolField(const UStruct* Struct, const void* Container, const TCHAR* Field, bool& Out)
-	{
-		const FBoolProperty* Prop = CastField<FBoolProperty>(Struct->FindPropertyByName(FName(Field)));
-		if (!Prop)
-		{
-			return false;
-		}
-		Out = Prop->GetPropertyValue(Prop->ContainerPtrToValuePtr<void>(Container));
 		return true;
 	}
 
@@ -1183,13 +1197,14 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		return Fail(OutError, OutError);
 	}
 
-	const TArray<FTileEntry> Catalogue = [&Theme]()
+	int32 SkippedEventTiles = 0;
+	const TArray<FTileEntry> Catalogue = [&Theme, &SkippedEventTiles]()
 	{
-		TArray<FTileEntry> Result = BuildTileCatalogue(Theme.TileFolders);
+		TArray<FTileEntry> Result = BuildTileCatalogue(Theme.TileFolders, SkippedEventTiles);
 		Result.Sort([](const FTileEntry& A, const FTileEntry& B) { return A.AssetPath < B.AssetPath; });
 		return Result;
 	}();
-	UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme %s, %d tile classes in %s"), *Theme.Name, Catalogue.Num(), *FString::Join(Theme.TileFolders, TEXT(", ")));
+	UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme %s, %d tile classes in %s, %d event or out-of-world tile classes left out"), *Theme.Name, Catalogue.Num(), *FString::Join(Theme.TileFolders, TEXT(", ")), SkippedEventTiles);
 	if (Catalogue.IsEmpty())
 	{
 		return Fail(OutError, FString::Printf(TEXT("No tile classes for theme %s"), *Theme.Name));
