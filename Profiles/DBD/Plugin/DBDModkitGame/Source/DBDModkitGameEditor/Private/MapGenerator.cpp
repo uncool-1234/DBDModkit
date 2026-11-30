@@ -40,6 +40,8 @@ namespace
 	const TCHAR* MapsTableName = TEXT("ProceduralMaps");
 	const TCHAR* GenerationDataPackage = TEXT("/Game/ProceduralLevelGeneration/ProceduralGenerationData");
 	const TCHAR* ExitGateType = TEXT("ExitGate");
+	const TCHAR* BasementType = TEXT("MeatLocker_Big");
+	const TCHAR* BasementAttachmentType = TEXT("Basement_Attachments");
 	const TCHAR* LevelGeneratorClassPath = TEXT("/Game/ProceduralLevelGeneration/LevelGenerator.LevelGenerator_C");
 	const TCHAR* ExitElementFolder = TEXT("/Interactable/Escape/");
 	const TCHAR* GeneratorClassPath = TEXT("/Game/Blueprints/GameplayElements/Interactable/Generator/GeneratorStandard.GeneratorStandard_C");
@@ -554,6 +556,7 @@ namespace
 		USceneComponent* Component = nullptr;
 		FString TypeName;
 		TArray<TPair<FSoftObjectPath, float>> Elements;
+		TArray<TPair<FSoftObjectPath, float>> DeactivatedElements;
 		bool bActivatedByDefault = true;
 		int32 Tier = 0;
 	};
@@ -730,6 +733,47 @@ namespace
 		}
 	}
 
+	// {class, weight} entries of an array property of structs holding a soft class "SceneElement" and a "Weight".
+	void ReadWeightedElements(const UStruct* Struct, const void* Container, const TCHAR* Field, TArray<TPair<FSoftObjectPath, float>>& Out)
+	{
+		ForEachStructElement(Struct, Container, Field, [&Out](const UStruct* ElementStruct, const void* Element)
+		{
+			FSoftObjectPath Path;
+			if (!ReadSoftPathField(ElementStruct, Element, TEXT("SceneElement"), Path) || Path.IsNull())
+			{
+				return;
+			}
+			double Weight = 1.0;
+			ReadNumberField(ElementStruct, Element, TEXT("Weight"), Weight);
+			Out.Add(TPair<FSoftObjectPath, float>(Path, static_cast<float>(FMath::Max(Weight, 0.0))));
+		});
+	}
+
+	// Weighted random element of the list, loaded; null when it does not load as an actor class.
+	UClass* ChooseElementClass(const TArray<TPair<FSoftObjectPath, float>>& Elements, FRandomStream& Stream)
+	{
+		float TotalWeight = 0.f;
+		for (const TPair<FSoftObjectPath, float>& Element : Elements) TotalWeight += Element.Value;
+		float Roll = Stream.FRand() * TotalWeight;
+		const TPair<FSoftObjectPath, float>* Chosen = &Elements.Last();
+		for (const TPair<FSoftObjectPath, float>& Element : Elements)
+		{
+			if (Roll < Element.Value)
+			{
+				Chosen = &Element;
+				break;
+			}
+			Roll -= Element.Value;
+		}
+		UClass* Class = Cast<UClass>(Chosen->Key.TryLoad());
+		if (!Class || !Class->IsChildOf(AActor::StaticClass()))
+		{
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: element class %s did not load"), *Chosen->Key.ToString());
+			return nullptr;
+		}
+		return Class;
+	}
+
 	// Minimum distance in tiles between two objectives of a kind, from the LevelGenerator defaults; 0 when absent.
 	double ReadLevelGeneratorDistance(const TCHAR* Field)
 	{
@@ -802,6 +846,7 @@ namespace
 		}
 
 		TMap<FString, TArray<FElementSpawner>> SpawnersByType;
+		TArray<FElementSpawner> Basements, Attachments;
 		TArray<USceneComponent*> SpawnPoints;
 		for (AActor* Tile : TileActors)
 		{
@@ -824,24 +869,21 @@ namespace
 				ReadBoolField(SpawnerClass, Component, TEXT("ActivatedByDefault"), Spawner.bActivatedByDefault);
 				int64 Tier = 0;
 				if (ReadIntField(SpawnerClass, Component, TEXT("SpawnPriorityTier"), Tier)) Spawner.Tier = static_cast<int32>(Tier);
-				ForEachStructElement(SpawnerClass, Component, TEXT("ActivatedSceneElement"), [&Spawner](const UStruct* Struct, const void* Element)
+				ReadWeightedElements(SpawnerClass, Component, TEXT("ActivatedSceneElement"), Spawner.Elements);
+				ReadWeightedElements(SpawnerClass, Component, TEXT("DeactivatedSceneElement"), Spawner.DeactivatedElements);
+				if (Spawner.TypeName == BasementAttachmentType && (!Spawner.Elements.IsEmpty() || !Spawner.DeactivatedElements.IsEmpty()))
 				{
-					FSoftObjectPath Path;
-					if (!ReadSoftPathField(Struct, Element, TEXT("SceneElement"), Path) || Path.IsNull())
-					{
-						return;
-					}
-					float Weight = 1.f;
-					if (const FNumericProperty* WeightProp = CastField<FNumericProperty>(Struct->FindPropertyByName(TEXT("Weight"))))
-					{
-						const void* Value = WeightProp->ContainerPtrToValuePtr<void>(Element);
-						Weight = WeightProp->IsFloatingPoint() ? static_cast<float>(WeightProp->GetFloatingPointPropertyValue(Value)) : static_cast<float>(WeightProp->GetSignedIntPropertyValue(Value));
-					}
-					Spawner.Elements.Add(TPair<FSoftObjectPath, float>(Path, FMath::Max(Weight, 0.f)));
-				});
+					Attachments.Add(MoveTemp(Spawner));
+					continue;
+				}
 				if (Spawner.Elements.IsEmpty())
 				{
 					++Stats.SkippedSpawners;
+					continue;
+				}
+				if (Spawner.TypeName == BasementType)
+				{
+					Basements.Add(MoveTemp(Spawner));
 					continue;
 				}
 				if (Spawner.TypeName == TEXT("Escape") || IsExitGateElement(Spawner.Elements[0].Key))
@@ -962,32 +1004,56 @@ namespace
 			for (const int32 PickIndex : Picks)
 			{
 				const FElementSpawner& Spawner = Spawners[PickIndex];
-				float TotalWeight = 0.f;
-				for (const TPair<FSoftObjectPath, float>& Element : Spawner.Elements) TotalWeight += Element.Value;
-				float Roll = Stream.FRand() * TotalWeight;
-				const TPair<FSoftObjectPath, float>* Chosen = &Spawner.Elements.Last();
-				for (const TPair<FSoftObjectPath, float>& Element : Spawner.Elements)
-				{
-					if (Roll < Element.Value)
-					{
-						Chosen = &Element;
-						break;
-					}
-					Roll -= Element.Value;
-				}
-				UClass* Class = Cast<UClass>(Chosen->Key.TryLoad());
-				if (Class && Class->IsChildOf(AActor::StaticClass()))
+				if (UClass* Class = ChooseElementClass(Spawner.Elements, Stream))
 				{
 					SpawnElement(World, Class, Spawner.Component->GetComponentTransform(), TypeName, Spawned);
 					++Spawned;
 				}
-				else
-				{
-					UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: element class %s of %s did not load"), *Chosen->Key.ToString(), *TypeName);
-				}
 			}
 			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d assumed=%d short=%d"), *TypeName, Target, Spawners.Num(), Spawned, bAssumed ? 1 : 0, Short);
 			Stats.Spawned += Spawned;
+			++Stats.TypeCount;
+		}
+
+		const AActor* BasementTile = nullptr;
+		if (Basements.Num() > 0)
+		{
+			const FElementSpawner& Basement = Basements[Stream.RandRange(0, Basements.Num() - 1)];
+			BasementTile = Basement.Component->GetOwner();
+			int32 Spawned = 0;
+			if (UClass* Class = ChooseElementClass(Basement.Elements, Stream))
+			{
+				SpawnElement(World, Class, Basement.Component->GetComponentTransform(), TEXT("Basement"), 0);
+				Spawned = 1;
+			}
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element Basement target=1 spawners=%d spawned=%d assumed=0 short=0 tile=%s"), Basements.Num(), Spawned, *BasementTile->GetActorLabel());
+			Stats.Spawned += Spawned;
+			++Stats.TypeCount;
+		}
+		else
+		{
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element Basement target=0 spawners=0 spawned=0 assumed=0 short=0"));
+		}
+
+		// Attachments of a basement tile use the activated elements, those of every other tile the deactivated ones.
+		int32 AttachmentsSpawned = 0;
+		for (const FElementSpawner& Attachment : Attachments)
+		{
+			const TArray<TPair<FSoftObjectPath, float>>& Elements = Attachment.Component->GetOwner() == BasementTile ? Attachment.Elements : Attachment.DeactivatedElements;
+			if (Elements.IsEmpty())
+			{
+				continue;
+			}
+			if (UClass* Class = ChooseElementClass(Elements, Stream))
+			{
+				SpawnElement(World, Class, Attachment.Component->GetComponentTransform(), BasementAttachmentType, AttachmentsSpawned);
+				++AttachmentsSpawned;
+			}
+		}
+		if (Attachments.Num() > 0)
+		{
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d assumed=0 short=0"), BasementAttachmentType, Attachments.Num(), Attachments.Num(), AttachmentsSpawned);
+			Stats.Spawned += AttachmentsSpawned;
 			++Stats.TypeCount;
 		}
 
