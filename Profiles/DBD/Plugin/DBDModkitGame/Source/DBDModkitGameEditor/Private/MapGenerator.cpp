@@ -39,6 +39,16 @@ namespace
 	const TCHAR* ElementsFolder = TEXT("Elements");
 	const TCHAR* MapsTableName = TEXT("ProceduralMaps");
 	const TCHAR* GenerationDataPackage = TEXT("/Game/ProceduralLevelGeneration/ProceduralGenerationData");
+	const TCHAR* ExitGateType = TEXT("ExitGate");
+	const TCHAR* ExitElementFolder = TEXT("/Interactable/Escape/");
+	const TCHAR* GeneratorClassPath = TEXT("/Game/Blueprints/GameplayElements/Interactable/Generator/GeneratorStandard.GeneratorStandard_C");
+	const TCHAR* GeneratorSpawnPointType = TEXT("InteractableObject");
+
+	// Counts of objective elements that no game data defines (the game's own counts are not in the data).
+	constexpr int32 AssumedGeneratorCount = 7;
+	constexpr int32 AssumedSearchableCount = 3;
+	constexpr int32 AssumedHatchCount = 1;
+	constexpr int32 AssumedExitGateCount = 2;
 	const TCHAR* LightingFolder = TEXT("Lighting");
 	const TCHAR* BaseLayerName = TEXT("Base");
 	const TCHAR* NumbersLayerName = TEXT("Numbers");
@@ -705,6 +715,38 @@ namespace
 		}
 	}
 
+	// Exit gate elements live under Interactable/Escape and have "Escape" in their name; hatches and blockers share the folder.
+	bool IsExitGateElement(const FSoftObjectPath& Path)
+	{
+		const FString Name = Path.GetAssetName();
+		return Path.ToString().Contains(ExitElementFolder) && Name.Contains(TEXT("Escape")) && !Name.Contains(TEXT("Blocker"));
+	}
+
+	// Moves the two spawners that are farthest apart (2D) to the front; with fewer than two spawners the order is unchanged.
+	void OrderFarthestPairFirst(TArray<FElementSpawner>& Spawners)
+	{
+		double Best = -1.0;
+		int32 BestA = 0, BestB = 0;
+		for (int32 A = 0; A < Spawners.Num(); ++A)
+		{
+			for (int32 B = A + 1; B < Spawners.Num(); ++B)
+			{
+				const double Distance = FVector::DistSquared2D(Spawners[A].Component->GetComponentLocation(), Spawners[B].Component->GetComponentLocation());
+				if (Distance > Best)
+				{
+					Best = Distance;
+					BestA = A;
+					BestB = B;
+				}
+			}
+		}
+		if (Best >= 0.0)
+		{
+			Spawners.Swap(0, BestA);
+			Spawners.Swap(1, BestB == 0 ? BestA : BestB);
+		}
+	}
+
 	// Spawns the gameplay elements of the ActorSpawner and TileSpawnPoint components of the tile actors.
 	FElementStats PopulateElements(UWorld* World, const TArray<AActor*>& TileActors, const FString& TileMapName, FRandomStream& Stream)
 	{
@@ -760,6 +802,10 @@ namespace
 					++Stats.SkippedSpawners;
 					continue;
 				}
+				if (Spawner.TypeName == TEXT("Escape") || IsExitGateElement(Spawner.Elements[0].Key))
+				{
+					Spawner.TypeName = ExitGateType;
+				}
 				SpawnersByType.FindOrAdd(Spawner.TypeName).Add(MoveTemp(Spawner));
 			}
 		}
@@ -804,6 +850,7 @@ namespace
 			if (TypeName == TEXT("MeatLocker_Small")) bRanged = RowRange(TEXT("HookMinCount"), TEXT("HookMaxCount"), Min, Max);
 			else if (TypeName == TEXT("Bookshelves")) bRanged = RowRange(TEXT("BookShelvesMinCount"), TEXT("BookShelvesMaxCount"), Min, Max);
 			else if (TypeName == TEXT("LivingWorldObjects")) bRanged = RowRange(TEXT("LivingWorldObjectsMinCount"), TEXT("LivingWorldObjectsMaxCount"), Min, Max);
+			bool bAssumed = false;
 			if (!bRanged)
 			{
 				const FPopulationEntry* Entry = Managed.FindByPredicate([&TypeName](const FPopulationEntry& E) { return E.TypeName == TypeName; });
@@ -818,12 +865,29 @@ namespace
 					bRanged = true;
 				}
 			}
+			if (!bRanged)
+			{
+				const int32 Assumed = TypeName == TEXT("Searchable") ? AssumedSearchableCount : TypeName == TEXT("Hatch") ? AssumedHatchCount : TypeName == ExitGateType ? AssumedExitGateCount : 0;
+				if (Assumed > 0)
+				{
+					Min = Max = Assumed;
+					bRanged = true;
+					bAssumed = true;
+				}
+			}
 
 			int32 Target = 0;
 			if (bRanged)
 			{
-				ShuffleWithStream(Spawners, Stream);
-				Algo::StableSort(Spawners, [](const FElementSpawner& A, const FElementSpawner& B) { return A.Tier > B.Tier; });
+				if (TypeName == ExitGateType)
+				{
+					OrderFarthestPairFirst(Spawners);
+				}
+				else
+				{
+					ShuffleWithStream(Spawners, Stream);
+					Algo::StableSort(Spawners, [](const FElementSpawner& A, const FElementSpawner& B) { return A.Tier > B.Tier; });
+				}
 				Target = FMath::Min(Stream.RandRange(Min, Max), Spawners.Num());
 			}
 			else
@@ -860,9 +924,40 @@ namespace
 					UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: element class %s of %s did not load"), *Chosen->Key.ToString(), *TypeName);
 				}
 			}
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d"), *TypeName, Target, Spawners.Num(), Spawned);
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d assumed=%d"), *TypeName, Target, Spawners.Num(), Spawned, bAssumed ? 1 : 0);
 			Stats.Spawned += Spawned;
 			++Stats.TypeCount;
+		}
+
+		if (!SpawnersByType.Contains(ExitGateType))
+		{
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=0 spawners=0 spawned=0 assumed=1"), ExitGateType);
+		}
+
+		if (UClass* GeneratorClass = LoadObject<UClass>(nullptr, GeneratorClassPath))
+		{
+			TArray<USceneComponent*> Matching;
+			for (USceneComponent* Point : SpawnPoints)
+			{
+				FString PointType;
+				if (ReadEnumNameField(SpawnPointClass, Point, TEXT("TileSpawnPointType"), PointType) && PointType == GeneratorSpawnPointType)
+				{
+					Matching.Add(Point);
+				}
+			}
+			ShuffleWithStream(Matching, Stream);
+			const int32 Target = FMath::Min(AssumedGeneratorCount, Matching.Num());
+			for (int32 Index = 0; Index < Target; ++Index)
+			{
+				SpawnElement(World, GeneratorClass, Matching[Index]->GetComponentTransform(), TEXT("Generator"), Index);
+			}
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element Generator target=%d spawners=%d spawned=%d assumed=1"), Target, Matching.Num(), Target);
+			Stats.Spawned += Target;
+			++Stats.TypeCount;
+		}
+		else
+		{
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: generator class %s did not load"), GeneratorClassPath);
 		}
 
 		for (const FPopulationEntry& Entry : Population)
