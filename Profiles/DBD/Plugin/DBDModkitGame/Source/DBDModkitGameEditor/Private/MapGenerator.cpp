@@ -8,6 +8,7 @@
 #include "Editor.h"
 #include "EditorLevelUtils.h"
 #include "Engine/Blueprint.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/DataTable.h"
@@ -1397,6 +1398,25 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: no lighting blueprint for theme %s"), *Theme.Name);
 	}
 
+	// Components that skip the main pass but still write depth hide the surface they overlap; the game does not show them.
+	int32 DepthOnlyHidden = 0;
+	for (AActor* Actor : World->PersistentLevel->Actors)
+	{
+		if (!Actor)
+		{
+			continue;
+		}
+		TInlineComponentArray<UPrimitiveComponent*> Primitives(Actor);
+		for (UPrimitiveComponent* Primitive : Primitives)
+		{
+			if (!Primitive->bRenderInMainPass && Primitive->bRenderInDepthPass)
+			{
+				Primitive->SetRenderInDepthPass(false);
+				++DepthOnlyHidden;
+			}
+		}
+	}
+
 	const bool bBackdropOk = UEditorLevelUtils::AddLevelToWorld(World, ParadisePackage, ULevelStreamingAlwaysLoaded::StaticClass()) != nullptr;
 	if (!bBackdropOk)
 	{
@@ -1409,9 +1429,9 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	UE_LOG(LogDbdMapGenerator, Log,
-		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d overMax=%d relaxed=%d/%d/%d unmappedFlip=%d unknownPath=%d elements=%d elementTypes=%d skippedSpawners=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d overMax=%d relaxed=%d/%d/%d unmappedFlip=%d unknownPath=%d elements=%d elementTypes=%d skippedSpawners=%d depthOnlyHidden=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
 		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), CoveredCount, UnresolvedCount, OverMaxCount,
-		RelaxedDropDensity, RelaxedDropPath, RelaxedTypeNumber, UnmappedFlipCount, UnknownPathCount, ElementStats.Spawned, ElementStats.TypeCount, ElementStats.SkippedSpawners, *LightingSummary,
+		RelaxedDropDensity, RelaxedDropPath, RelaxedTypeNumber, UnmappedFlipCount, UnknownPathCount, ElementStats.Spawned, ElementStats.TypeCount, ElementStats.SkippedSpawners, DepthOnlyHidden, *LightingSummary,
 		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
 	return true;
 }
