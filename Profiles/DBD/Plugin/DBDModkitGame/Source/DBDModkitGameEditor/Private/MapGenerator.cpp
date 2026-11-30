@@ -1,0 +1,771 @@
+#include "MapGenerator.h"
+#include "CoreMinimal.h"
+
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "AssetRegistry/IAssetRegistry.h"
+#include "CoreGlobals.h"
+#include "Editor.h"
+#include "EditorLevelUtils.h"
+#include "Engine/Blueprint.h"
+#include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/DataTable.h"
+#include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/World.h"
+#include "FileHelpers.h"
+#include "Math/RandomStream.h"
+#include "Math/Vector2D.h"
+#include "Misc/Crc.h"
+#include "Misc/PackageName.h"
+#include "PaperTileLayer.h"
+#include "PaperTileMap.h"
+#include "UObject/UnrealType.h"
+
+DEFINE_LOG_CATEGORY(LogDbdMapGenerator);
+
+namespace
+{
+	// Cell size of the game's procedural grid (ProceduralGenerationData.ProceduralTileWidth/Height).
+	constexpr float CellWorldSize = 1600.f;
+
+	const TCHAR* TileMapFolderMarker = TEXT("/TiledMaps/Completed/");
+	const TCHAR* TileBlueprintRoot = TEXT("/Game/Blueprints/Tiles/");
+	const TCHAR* ThemeTableName = TEXT("LevelGen_ThemePropertiesDB");
+	const TCHAR* LightTableName = TEXT("LevelGen_LightDataDB");
+	const TCHAR* CommonTilePath = TEXT("00-Common");
+	const TCHAR* ParadisePackage = TEXT("/Game/Maps/Paradise");
+	const TCHAR* TilesFolder = TEXT("Tiles");
+	const TCHAR* LightingFolder = TEXT("Lighting");
+	const TCHAR* BaseLayerName = TEXT("Base");
+	const TCHAR* NumbersLayerName = TEXT("Numbers");
+	const TCHAR* TypesLayerName = TEXT("Types");
+	const TCHAR* PathsLayerName = TEXT("Paths");
+
+	// Enum values of the game (jmap enums ETileType, EDensity, EPathType). A layer index k holds the value k+1.
+	constexpr int32 TileTypeAny = 2;
+	constexpr int32 DensityUnspecified = 0;
+	constexpr int32 DensityEmpty = 4;
+	constexpr int32 PathNone = 0;
+	constexpr int32 PathIndexCount = 5; // Paths indexes 0..4 are Straight, DeadEnd, Corner, Crossroads, TJunction
+
+	// Relaxation stages of the candidate filter, in the order they are tried.
+	enum class EStage : int32
+	{
+		Full,         // Type, Number, Density, Path
+		DropDensity,  // Type, Number, Path
+		DropPath,     // Type, Number, Density
+		TypeNumber,   // Type, Number
+	};
+
+	struct FCellData
+	{
+		bool bValid = false;
+		int32 Type = 0;
+		int32 Number = 0;
+		int32 Density = 0; // 0 when none
+		int32 Path = 0;    // EPathType value, 0 when none
+		bool bFlipH = false;
+		bool bFlipV = false;
+		bool bFlipD = false;
+	};
+
+	struct FTileEntry
+	{
+		UClass* Class = nullptr;
+		FString Name;
+		FString AssetPath;
+		int32 Type = 0;
+		int32 Number = 0;
+		int32 Density = 0;
+		int32 Path = 0;
+		int32 Width = 1;
+		int32 Height = 1;
+		int32 MaximumCount = 0;
+		int32 Spawned = 0;
+	};
+
+	struct FCandidate
+	{
+		int32 TileIndex = 0;
+		bool bSwapped = false;
+		int32 BlockWidth = 1;
+		int32 BlockHeight = 1;
+	};
+
+	struct FPlacement
+	{
+		int32 TileIndex = 0;
+		int32 X = 0;
+		int32 Y = 0;
+		int32 BlockWidth = 1;
+		int32 BlockHeight = 1;
+		int32 Yaw = 0;
+	};
+
+	bool Fail(FString& OutError, const FString& Message)
+	{
+		OutError = Message;
+		UE_LOG(LogDbdMapGenerator, Error, TEXT("Map Generator: %s"), *Message);
+		return false;
+	}
+
+	bool ReadStringField(const UStruct* Struct, const uint8* Container, const TCHAR* Field, FString& Out)
+	{
+		const FProperty* Prop = Struct->FindPropertyByName(FName(Field));
+		if (!Prop)
+		{
+			return false;
+		}
+		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
+		if (const FStrProperty* StrProp = CastField<FStrProperty>(Prop))
+		{
+			Out = *static_cast<const FString*>(Value);
+			return true;
+		}
+		if (const FNameProperty* NameProp = CastField<FNameProperty>(Prop))
+		{
+			Out = static_cast<const FName*>(Value)->ToString();
+			return true;
+		}
+		if (const FTextProperty* TextProp = CastField<FTextProperty>(Prop))
+		{
+			Out = static_cast<const FText*>(Value)->ToString();
+			return true;
+		}
+		return false;
+	}
+
+	// Integer value of an int, byte or enum property (enum properties are read through their underlying numeric property).
+	bool ReadIntField(const UStruct* Struct, const void* Container, const TCHAR* Field, int64& Out)
+	{
+		const FProperty* Prop = Struct->FindPropertyByName(FName(Field));
+		if (!Prop)
+		{
+			return false;
+		}
+		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
+		if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Prop))
+		{
+			Out = EnumProp->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value);
+			return true;
+		}
+		if (const FNumericProperty* NumProp = CastField<FNumericProperty>(Prop))
+		{
+			Out = NumProp->GetSignedIntPropertyValue(Value);
+			return true;
+		}
+		return false;
+	}
+
+	bool ReadVector2DField(const UStruct* Struct, const void* Container, const TCHAR* Field, FVector2D& Out)
+	{
+		const FStructProperty* StructProp = CastField<FStructProperty>(Struct->FindPropertyByName(FName(Field)));
+		if (!StructProp || StructProp->Struct != TBaseStructure<FVector2D>::Get())
+		{
+			return false;
+		}
+		Out = *static_cast<const FVector2D*>(StructProp->ContainerPtrToValuePtr<void>(Container));
+		return true;
+	}
+
+	// Asset data of every asset with the given name under the package path, base-game copies before DLC copies, then by package path.
+	TArray<FAssetData> FindAssetsByName(const UClass* Class, const TCHAR* PackagePath, const TCHAR* AssetName)
+	{
+		FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+		IAssetRegistry& AssetRegistry = AssetRegistryModule.Get();
+		AssetRegistry.WaitForCompletion();
+
+		FARFilter Filter;
+		Filter.ClassPaths.Add(Class->GetClassPathName());
+		Filter.PackagePaths.Add(FName(PackagePath));
+		Filter.bRecursivePaths = true;
+		TArray<FAssetData> Assets;
+		AssetRegistry.GetAssets(Filter, Assets);
+		Assets.RemoveAll([AssetName](const FAssetData& Data) { return Data.AssetName != FName(AssetName); });
+
+		const FString BasePackage = FString(PackagePath) + TEXT("/") + AssetName;
+		Assets.Sort([&BasePackage](const FAssetData& A, const FAssetData& B)
+		{
+			const bool bABase = A.PackageName.ToString() == BasePackage;
+			const bool bBBase = B.PackageName.ToString() == BasePackage;
+			if (bABase != bBBase)
+			{
+				return bABase;
+			}
+			return A.PackageName.ToString() < B.PackageName.ToString();
+		});
+		return Assets;
+	}
+
+	struct FThemeInfo
+	{
+		FString Name;
+		TArray<FString> TileFolders;
+	};
+
+	bool FindTheme(const FString& MapFolder, FThemeInfo& OutTheme, FString& OutError)
+	{
+		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), TEXT("/Game/Data"), ThemeTableName))
+		{
+			const UDataTable* Table = Cast<UDataTable>(TableAsset.GetAsset());
+			if (!Table || !Table->GetRowStruct())
+			{
+				continue;
+			}
+			const UScriptStruct* RowStruct = Table->GetRowStruct();
+			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+			{
+				FString MapPath;
+				if (!ReadStringField(RowStruct, Row.Value, TEXT("MapPath"), MapPath) || MapPath != MapFolder)
+				{
+					continue;
+				}
+				FString TilePath;
+				ReadStringField(RowStruct, Row.Value, TEXT("TilePath"), TilePath);
+				if (!ReadStringField(RowStruct, Row.Value, TEXT("Name"), OutTheme.Name) || OutTheme.Name.IsEmpty())
+				{
+					OutTheme.Name = Row.Key.ToString();
+				}
+				OutTheme.TileFolders.Reset();
+				if (!TilePath.IsEmpty())
+				{
+					OutTheme.TileFolders.Add(TilePath);
+				}
+				if (!OutTheme.TileFolders.Contains(CommonTilePath))
+				{
+					OutTheme.TileFolders.Add(CommonTilePath);
+				}
+				return true;
+			}
+		}
+		OutError = FString::Printf(TEXT("No %s row with MapPath '%s'"), ThemeTableName, *MapFolder);
+		return false;
+	}
+
+	bool IsExcludedTileName(const FString& Name)
+	{
+		return Name.Contains(TEXT("Backup")) || Name.Contains(TEXT("backup")) || Name.Contains(TEXT("_OLD")) || Name.Contains(TEXT("_old"));
+	}
+
+	TArray<FTileEntry> BuildTileCatalogue(const TArray<FString>& TileFolders)
+	{
+		TArray<FTileEntry> Catalogue;
+		UClass* TileClass = LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.Tile"));
+		if (!TileClass)
+		{
+			UE_LOG(LogDbdMapGenerator, Error, TEXT("Map Generator: class /Script/DeadByDaylight.Tile is not loaded"));
+			return Catalogue;
+		}
+
+		FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+		IAssetRegistry& AssetRegistry = AssetRegistryModule.Get();
+		AssetRegistry.WaitForCompletion();
+
+		// Cooked packages hold only the generated class; project Blueprints are listed as UBlueprint.
+		FARFilter Filter;
+		Filter.ClassPaths.Add(UBlueprint::StaticClass()->GetClassPathName());
+		Filter.ClassPaths.Add(UBlueprintGeneratedClass::StaticClass()->GetClassPathName());
+		Filter.bRecursiveClasses = true;
+		Filter.bRecursivePaths = true;
+		for (const FString& Folder : TileFolders)
+		{
+			Filter.PackagePaths.Add(FName(*(FString(TileBlueprintRoot) + Folder)));
+		}
+		TArray<FAssetData> Assets;
+		AssetRegistry.GetAssets(Filter, Assets);
+		Assets.Sort([](const FAssetData& A, const FAssetData& B) { return A.GetObjectPathString() < B.GetObjectPathString(); });
+
+		for (const FAssetData& Asset : Assets)
+		{
+			FString Name = Asset.AssetName.ToString();
+			Name.RemoveFromEnd(TEXT("_C"));
+			if (!Name.StartsWith(TEXT("BP_TL_")) || IsExcludedTileName(Name) || Catalogue.ContainsByPredicate([&Name](const FTileEntry& Entry) { return Entry.Name == Name; }))
+			{
+				continue;
+			}
+			UObject* AssetObject = Asset.GetAsset();
+			UClass* Class = Cast<UClass>(AssetObject);
+			if (const UBlueprint* Blueprint = Cast<UBlueprint>(AssetObject))
+			{
+				Class = Blueprint->GeneratedClass.Get();
+			}
+			if (!Class || !Class->IsChildOf(TileClass))
+			{
+				continue;
+			}
+
+			const void* Cdo = Class->GetDefaultObject();
+			FTileEntry Entry;
+			Entry.Class = Class;
+			Entry.Name = Name;
+			Entry.AssetPath = Asset.GetObjectPathString();
+			int64 Value = 0;
+			if (ReadIntField(Class, Cdo, TEXT("Type"), Value)) Entry.Type = static_cast<int32>(Value);
+			if (ReadIntField(Class, Cdo, TEXT("Density"), Value)) Entry.Density = static_cast<int32>(Value);
+			if (ReadIntField(Class, Cdo, TEXT("Path"), Value)) Entry.Path = static_cast<int32>(Value);
+			if (ReadIntField(Class, Cdo, TEXT("Number"), Value)) Entry.Number = static_cast<int32>(Value);
+			if (ReadIntField(Class, Cdo, TEXT("MaximumCount"), Value)) Entry.MaximumCount = static_cast<int32>(Value);
+			FVector2D Dimension(1.0, 1.0);
+			ReadVector2DField(Class, Cdo, TEXT("Dimension"), Dimension);
+			Entry.Width = FMath::Max(1, FMath::RoundToInt(Dimension.X));
+			Entry.Height = FMath::Max(1, FMath::RoundToInt(Dimension.Y));
+			if (Entry.Density == DensityUnspecified || Entry.Density == DensityEmpty)
+			{
+				Entry.Density = 0;
+			}
+			if (Entry.Path == PathNone)
+			{
+				Entry.Path = 0;
+			}
+			Catalogue.Add(MoveTemp(Entry));
+		}
+		return Catalogue;
+	}
+
+	const UPaperTileLayer* FindTileLayer(const UPaperTileMap* TileMap, const TCHAR* Name)
+	{
+		for (const UPaperTileLayer* Layer : TileMap->TileLayers)
+		{
+			if (Layer && Layer->LayerName.ToString() == Name)
+			{
+				return Layer;
+			}
+		}
+		return nullptr;
+	}
+
+	// Cell has a valid tile of the layer and the layer index of that tile.
+	bool GetLayerIndex(const UPaperTileLayer* Layer, int32 X, int32 Y, int32& OutIndex, FPaperTileInfo* OutInfo = nullptr)
+	{
+		if (!Layer)
+		{
+			return false;
+		}
+		const FPaperTileInfo Info = Layer->GetCell(X, Y);
+		if (!Info.IsValid())
+		{
+			return false;
+		}
+		OutIndex = Info.GetTileIndex();
+		if (OutInfo)
+		{
+			*OutInfo = Info;
+		}
+		return true;
+	}
+
+	// Yaw of a path cell from its flip bits. False when the flip combination has no mapping.
+	bool GetPathYaw(const FCellData& Cell, int32& OutYaw)
+	{
+		const int32 Flips = (Cell.bFlipH ? 4 : 0) | (Cell.bFlipV ? 2 : 0) | (Cell.bFlipD ? 1 : 0);
+		switch (Flips)
+		{
+		case 0: OutYaw = 0; return true;     // none
+		case 5: OutYaw = 90; return true;    // H + D
+		case 6: OutYaw = 180; return true;   // H + V
+		case 3: OutYaw = 270; return true;   // V + D
+		default: OutYaw = 0; return false;
+		}
+	}
+
+	bool TypeMatches(int32 CellType, int32 TileType)
+	{
+		return CellType == TileTypeAny || TileType == TileTypeAny || CellType == TileType;
+	}
+
+	bool StageUsesDensity(EStage Stage)
+	{
+		return Stage == EStage::Full || Stage == EStage::DropPath;
+	}
+
+	bool StageUsesPath(EStage Stage)
+	{
+		return Stage == EStage::Full || Stage == EStage::DropDensity;
+	}
+
+	bool BlockFits(const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, int32 BlockWidth, int32 BlockHeight)
+	{
+		if (X + BlockWidth > MapWidth || Y + BlockHeight > MapHeight)
+		{
+			return false;
+		}
+		const FCellData& Anchor = Cells[Y * MapWidth + X];
+		for (int32 DY = 0; DY < BlockHeight; ++DY)
+		{
+			for (int32 DX = 0; DX < BlockWidth; ++DX)
+			{
+				const int32 Index = (Y + DY) * MapWidth + (X + DX);
+				const FCellData& Cell = Cells[Index];
+				if (!Cell.bValid || Covered[Index] || Cell.Type != Anchor.Type || Cell.Number != Anchor.Number)
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	TArray<FCandidate> CollectCandidates(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, EStage Stage)
+	{
+		TArray<FCandidate> Candidates;
+		const FCellData& Cell = Cells[Y * MapWidth + X];
+		const bool bUseDensity = StageUsesDensity(Stage);
+		const bool bUsePath = StageUsesPath(Stage);
+		for (int32 TileIndex = 0; TileIndex < Catalogue.Num(); ++TileIndex)
+		{
+			const FTileEntry& Tile = Catalogue[TileIndex];
+			if (!TypeMatches(Cell.Type, Tile.Type) || Tile.Number != Cell.Number)
+			{
+				continue;
+			}
+			if (bUseDensity && Cell.Density != 0 && Tile.Density != 0 && Tile.Density != Cell.Density)
+			{
+				continue;
+			}
+			if (bUsePath && Cell.Path != 0 && Tile.Path != Cell.Path)
+			{
+				continue;
+			}
+			for (const bool bSwapped : { false, true })
+			{
+				if (bSwapped && Tile.Width == Tile.Height)
+				{
+					continue;
+				}
+				const int32 BlockWidth = bSwapped ? Tile.Height : Tile.Width;
+				const int32 BlockHeight = bSwapped ? Tile.Width : Tile.Height;
+				if (BlockFits(Cells, Covered, MapWidth, MapHeight, X, Y, BlockWidth, BlockHeight))
+				{
+					Candidates.Add({ TileIndex, bSwapped, BlockWidth, BlockHeight });
+				}
+			}
+		}
+		return Candidates;
+	}
+
+	// The first stage with candidates; empty when no stage has any.
+	TArray<FCandidate> ResolveCell(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, EStage& OutStage)
+	{
+		TArray<FCandidate> Candidates;
+		for (int32 StageIndex = 0; StageIndex < 4; ++StageIndex)
+		{
+			OutStage = static_cast<EStage>(StageIndex);
+			Candidates = CollectCandidates(Catalogue, Cells, Covered, MapWidth, MapHeight, X, Y, OutStage);
+			if (Candidates.Num() > 0)
+			{
+				break;
+			}
+		}
+		return Candidates;
+	}
+
+	bool FindLightClass(const FString& ThemeName, bool bLowLighting, UClass*& OutClass)
+	{
+		const TCHAR* DetailsField = bLowLighting ? TEXT("LightingDetailsLowMedium") : TEXT("LightingDetailsHighUltra");
+		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), TEXT("/Game/Data"), LightTableName))
+		{
+			const UDataTable* Table = Cast<UDataTable>(TableAsset.GetAsset());
+			if (!Table || !Table->GetRowStruct())
+			{
+				continue;
+			}
+			uint8* const* RowPtr = Table->GetRowMap().Find(FName(*ThemeName));
+			if (!RowPtr)
+			{
+				continue;
+			}
+			const UScriptStruct* RowStruct = Table->GetRowStruct();
+			const FStructProperty* DetailsProp = CastField<FStructProperty>(RowStruct->FindPropertyByName(FName(DetailsField)));
+			if (!DetailsProp)
+			{
+				return false;
+			}
+			const uint8* Details = DetailsProp->ContainerPtrToValuePtr<uint8>(*RowPtr);
+			const FProperty* BlueprintProp = DetailsProp->Struct->FindPropertyByName(TEXT("LightBlueprint"));
+			const FSoftObjectProperty* SoftProp = CastField<FSoftObjectProperty>(BlueprintProp);
+			if (!SoftProp)
+			{
+				return false;
+			}
+			const FSoftObjectPtr* Ptr = static_cast<const FSoftObjectPtr*>(SoftProp->ContainerPtrToValuePtr<void>(Details));
+			const FSoftObjectPath Path = Ptr->ToSoftObjectPath();
+			if (Path.IsNull())
+			{
+				return false;
+			}
+			OutClass = Cast<UClass>(Path.TryLoad());
+			return OutClass != nullptr;
+		}
+		return false;
+	}
+
+	uint32 HashPlacements(const TArray<FTileEntry>& Catalogue, const TArray<FPlacement>& Placements)
+	{
+		FString Joined;
+		for (const FPlacement& Placement : Placements)
+		{
+			Joined += FString::Printf(TEXT("%s %d %d %d\n"), *Catalogue[Placement.TileIndex].Class->GetName(), Placement.X, Placement.Y, Placement.Yaw);
+		}
+		return FCrc::StrCrc32(*Joined);
+	}
+}
+
+FString GetMapGeneratorTileMapFolder(const FString& PackageName)
+{
+	const int32 MarkerPos = PackageName.Find(TileMapFolderMarker, ESearchCase::IgnoreCase);
+	if (MarkerPos == INDEX_NONE)
+	{
+		return FString();
+	}
+	const FString Rest = PackageName.Mid(MarkerPos + FCString::Strlen(TileMapFolderMarker));
+	FString Folder;
+	if (!Rest.Split(TEXT("/"), &Folder, nullptr))
+	{
+		return FString();
+	}
+	return Folder;
+}
+
+FString GetMapGeneratorDefaultOutput(const FString& TileMapName)
+{
+	return FString(TEXT("/Game/GeneratedMaps/")) + TileMapName;
+}
+
+bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
+{
+	UPaperTileMap* TileMap = Cast<UPaperTileMap>(Settings.TileMap.TryLoad());
+	if (!TileMap)
+	{
+		return Fail(OutError, FString::Printf(TEXT("Tile map not found: %s"), *Settings.TileMap.ToString()));
+	}
+	const FString TileMapName = Settings.TileMap.GetAssetName();
+	const FString MapFolder = GetMapGeneratorTileMapFolder(Settings.TileMap.GetLongPackageName());
+	if (MapFolder.IsEmpty())
+	{
+		return Fail(OutError, FString::Printf(TEXT("Tile map is not under %s: %s"), TileMapFolderMarker, *Settings.TileMap.ToString()));
+	}
+	if (!FPackageName::IsValidLongPackageName(Settings.OutputPackage))
+	{
+		return Fail(OutError, FString::Printf(TEXT("Invalid output package: '%s'"), *Settings.OutputPackage));
+	}
+
+	FThemeInfo Theme;
+	if (!FindTheme(MapFolder, Theme, OutError))
+	{
+		return Fail(OutError, OutError);
+	}
+
+	const TArray<FTileEntry> Catalogue = [&Theme]()
+	{
+		TArray<FTileEntry> Result = BuildTileCatalogue(Theme.TileFolders);
+		Result.Sort([](const FTileEntry& A, const FTileEntry& B) { return A.AssetPath < B.AssetPath; });
+		return Result;
+	}();
+	UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme %s, %d tile classes in %s"), *Theme.Name, Catalogue.Num(), *FString::Join(Theme.TileFolders, TEXT(", ")));
+	if (Catalogue.IsEmpty())
+	{
+		return Fail(OutError, FString::Printf(TEXT("No tile classes for theme %s"), *Theme.Name));
+	}
+
+	const int32 MapWidth = TileMap->MapWidth;
+	const int32 MapHeight = TileMap->MapHeight;
+	if (MapWidth <= 0 || MapHeight <= 0)
+	{
+		return Fail(OutError, FString::Printf(TEXT("Tile map %s has no cells"), *TileMapName));
+	}
+
+	const UPaperTileLayer* BaseLayer = FindTileLayer(TileMap, BaseLayerName);
+	const UPaperTileLayer* NumbersLayer = FindTileLayer(TileMap, NumbersLayerName);
+	const UPaperTileLayer* TypesLayer = FindTileLayer(TileMap, TypesLayerName);
+	const UPaperTileLayer* PathsLayer = FindTileLayer(TileMap, PathsLayerName);
+
+	TArray<FCellData> Cells;
+	Cells.SetNum(MapWidth * MapHeight);
+	int32 CellCount = 0;
+	int32 UnknownPathCount = 0;
+	for (int32 Y = 0; Y < MapHeight; ++Y)
+	{
+		for (int32 X = 0; X < MapWidth; ++X)
+		{
+			FCellData& Cell = Cells[Y * MapWidth + X];
+			int32 Index = 0;
+			if (!GetLayerIndex(BaseLayer, X, Y, Index))
+			{
+				continue;
+			}
+			Cell.bValid = true;
+			Cell.Type = Index + 1;
+			++CellCount;
+			if (GetLayerIndex(NumbersLayer, X, Y, Index))
+			{
+				Cell.Number = Index + 1;
+			}
+			if (GetLayerIndex(TypesLayer, X, Y, Index))
+			{
+				const int32 Density = Index + 1;
+				Cell.Density = (Density == DensityUnspecified || Density == DensityEmpty) ? 0 : Density;
+			}
+			FPaperTileInfo PathInfo;
+			if (GetLayerIndex(PathsLayer, X, Y, Index, &PathInfo))
+			{
+				if (Index < PathIndexCount)
+				{
+					Cell.Path = Index + 1;
+					Cell.bFlipH = PathInfo.HasFlag(EPaperTileFlags::FlipHorizontal);
+					Cell.bFlipV = PathInfo.HasFlag(EPaperTileFlags::FlipVertical);
+					Cell.bFlipD = PathInfo.HasFlag(EPaperTileFlags::FlipDiagonal);
+				}
+				else
+				{
+					++UnknownPathCount;
+				}
+			}
+		}
+	}
+
+	FRandomStream Stream(Settings.Seed);
+	TArray<uint8> Covered;
+	Covered.SetNumZeroed(MapWidth * MapHeight);
+	TArray<FTileEntry> Spawnable = Catalogue;
+	TArray<FPlacement> Placements;
+	int32 RelaxedDropDensity = 0, RelaxedDropPath = 0, RelaxedTypeNumber = 0;
+	int32 UnmappedFlipCount = 0;
+	int32 CoveredCount = 0;
+	int32 UnresolvedCount = 0;
+
+	for (int32 Y = 0; Y < MapHeight; ++Y)
+	{
+		for (int32 X = 0; X < MapWidth; ++X)
+		{
+			const int32 Index = Y * MapWidth + X;
+			const FCellData& Cell = Cells[Index];
+			if (!Cell.bValid || Covered[Index])
+			{
+				continue;
+			}
+
+			EStage Stage = EStage::Full;
+			TArray<FCandidate> Candidates = ResolveCell(Spawnable, Cells, Covered, MapWidth, MapHeight, X, Y, Stage);
+			if (Candidates.IsEmpty())
+			{
+				++UnresolvedCount;
+				UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: unresolved cell %d,%d type=%d number=%d density=%d path=%d"), X, Y, Cell.Type, Cell.Number, Cell.Density, Cell.Path);
+				continue;
+			}
+			switch (Stage)
+			{
+			case EStage::DropDensity: ++RelaxedDropDensity; break;
+			case EStage::DropPath: ++RelaxedDropPath; break;
+			case EStage::TypeNumber: ++RelaxedTypeNumber; break;
+			default: break;
+			}
+
+			TArray<FCandidate> Available;
+			for (const FCandidate& Candidate : Candidates)
+			{
+				const FTileEntry& Tile = Spawnable[Candidate.TileIndex];
+				if (Tile.MaximumCount <= 0 || Tile.Spawned < Tile.MaximumCount)
+				{
+					Available.Add(Candidate);
+				}
+			}
+			if (Available.Num() > 0)
+			{
+				Candidates = MoveTemp(Available);
+			}
+
+			const FCandidate Picked = Candidates[Stream.RandRange(0, Candidates.Num() - 1)];
+			FPlacement Placement;
+			Placement.TileIndex = Picked.TileIndex;
+			Placement.X = X;
+			Placement.Y = Y;
+			Placement.BlockWidth = Picked.BlockWidth;
+			Placement.BlockHeight = Picked.BlockHeight;
+			if (Cell.Path != 0)
+			{
+				if (!GetPathYaw(Cell, Placement.Yaw))
+				{
+					++UnmappedFlipCount;
+				}
+			}
+			else
+			{
+				Placement.Yaw = 90 * Stream.RandRange(0, 3);
+			}
+			if (Picked.bSwapped)
+			{
+				Placement.Yaw = (Placement.Yaw + 90) % 360;
+			}
+
+			for (int32 DY = 0; DY < Placement.BlockHeight; ++DY)
+			{
+				for (int32 DX = 0; DX < Placement.BlockWidth; ++DX)
+				{
+					Covered[(Y + DY) * MapWidth + (X + DX)] = 1;
+				}
+			}
+			CoveredCount += Placement.BlockWidth * Placement.BlockHeight;
+			++Spawnable[Picked.TileIndex].Spawned;
+			Placements.Add(Placement);
+		}
+	}
+
+	const uint32 Hash = HashPlacements(Spawnable, Placements);
+
+	UWorld* World = UEditorLoadingAndSavingUtils::NewBlankMap(false);
+	if (!World)
+	{
+		return Fail(OutError, TEXT("Creating the new map failed"));
+	}
+
+	for (const FPlacement& Placement : Placements)
+	{
+		const FTileEntry& Tile = Spawnable[Placement.TileIndex];
+		const float CenterX = (Placement.X + Placement.BlockWidth * 0.5f - MapWidth * 0.5f) * CellWorldSize;
+		const float CenterY = (Placement.Y + Placement.BlockHeight * 0.5f - MapHeight * 0.5f) * CellWorldSize;
+		const FTransform Transform(FRotator(0.f, static_cast<float>(Placement.Yaw), 0.f), FVector(CenterX, CenterY, 0.f));
+		FActorSpawnParameters SpawnParameters;
+		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AActor* Actor = World->SpawnActor<AActor>(Tile.Class, Transform, SpawnParameters);
+		if (!Actor)
+		{
+			return Fail(OutError, FString::Printf(TEXT("Spawning %s at %d,%d failed"), *Tile.Name, Placement.X, Placement.Y));
+		}
+		Actor->SetActorLabel(FString::Printf(TEXT("%s_%d_%d"), *Tile.Name, Placement.X, Placement.Y));
+		Actor->SetFolderPath(FName(TilesFolder));
+	}
+
+	FString LightingSummary = TEXT("none");
+	UClass* LightClass = nullptr;
+	if (FindLightClass(Theme.Name, Settings.bLowLighting, LightClass) && LightClass->IsChildOf(AActor::StaticClass()))
+	{
+		AActor* Lighting = World->SpawnActor<AActor>(LightClass, FTransform::Identity);
+		if (Lighting)
+		{
+			Lighting->SetActorLabel(TEXT("Lighting"));
+			Lighting->SetFolderPath(FName(LightingFolder));
+			LightingSummary = LightClass->GetName();
+		}
+	}
+	else
+	{
+		UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: no lighting blueprint for theme %s"), *Theme.Name);
+	}
+
+	const bool bBackdropOk = UEditorLevelUtils::AddLevelToWorld(World, ParadisePackage, ULevelStreamingAlwaysLoaded::StaticClass()) != nullptr;
+	if (!bBackdropOk)
+	{
+		UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: adding %s failed"), ParadisePackage);
+	}
+
+	if (!UEditorLoadingAndSavingUtils::SaveMap(World, Settings.OutputPackage))
+	{
+		return Fail(OutError, FString::Printf(TEXT("Saving %s failed"), *Settings.OutputPackage));
+	}
+
+	UE_LOG(LogDbdMapGenerator, Log,
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d relaxed=%d/%d/%d unmappedFlip=%d unknownPath=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), CoveredCount, UnresolvedCount,
+		RelaxedDropDensity, RelaxedDropPath, RelaxedTypeNumber, UnmappedFlipCount, UnknownPathCount, *LightingSummary,
+		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
+	return true;
+}

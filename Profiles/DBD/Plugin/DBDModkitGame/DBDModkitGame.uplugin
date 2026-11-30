@@ -3,7 +3,7 @@
 	"Version": 1,
 	"VersionName": "1.0",
 	"FriendlyName": "DBD Modkit Game Extension",
-	"Description": "The only DBD specific CODE of the Suzie profile: native struct ops for the game's raw serialized variant configurator, the post-serialize handler for the trailing variant array of cooked material instances, and the shader types of the game's custom pass for cooking. Everything else is data in the profile directory.",
+	"Description": "The DBD specific code of the profile: native struct ops for the game's raw serialized variant configurator, the post-serialize handler for the trailing variant array of cooked material instances, the shader types of the game's custom pass for cooking, and the Map Generator editor tool that builds a level from a map tilemap.",
 	"Category": "Other",
 	"CanContainContent": false,
 	"Installed": false,
@@ -17,11 +17,20 @@
 			"Name": "DBDModkitGameShaders",
 			"Type": "Editor",
 			"LoadingPhase": "PostConfigInit"
+		},
+		{
+			"Name": "DBDModkitGameEditor",
+			"Type": "Editor",
+			"LoadingPhase": "PostEngineInit"
 		}
 	],
 	"Plugins": [
 		{
 			"Name": "Suzie",
+			"Enabled": true
+		},
+		{
+			"Name": "Paper2D",
 			"Enabled": true
 		}
 	]
