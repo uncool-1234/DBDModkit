@@ -8,7 +8,7 @@ The modkit opens cooked Dead by Daylight (DBD) assets in the Unreal Engine 5.7.4
 | Engine, game | same repo, branch `game/dbd` (= `modkit-core` + game commits) | the extra 8 byte field of `FShaderMapContent` (1 file, 3 lines). No BHVR member sits in an engine header. |
 | Suzie plugin | `Suzie-fork` (junction `DBDMount\Plugins\Suzie`) | game agnostic generator of native classes, structs, enums and delegates derived from the game's jmap at editor start, schema recipes, gameplay tags, profile loader, console commands, verification |
 | Profile | `Profiles\DBD` (this repository) | data: `engine.ini`, `profile.json`, `uniform_layouts.txt` (game uniform buffer layouts), schema policy, load lists, tag settings; local, untracked: sweep lists, golden dump |
-| Game plugin | `Profiles\DBD\Plugin\DBDModkitGame` (junction `DBDMount\Plugins\DBDModkitGame`) | the only DBD specific code: struct ops, post-serialize handler, bark node template deserializer |
+| Game plugin | `Profiles\DBD\Plugin\DBDModkitGame` (junction `DBDMount\Plugins\DBDModkitGame`) | the only DBD specific code: struct ops, post-serialize handler, bark node template deserializer; the editor module `DBDModkitGameEditor` holds the Map Generator ([map-generator.md](map-generator.md)) |
 
 Placement rules: data beats plugin code beats engine branch. A new engine header beats an edited public header (a public Engine/Core/RenderCore header edit costs about 2 h of rebuild, a cpp edit 1 to 3 min). Game specific engine C++ goes to `game/<game>`; generic engine C++ goes to `modkit-core`.
 

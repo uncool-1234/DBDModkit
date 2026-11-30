@@ -67,6 +67,17 @@ Present state of gaps; nothing here is a plan.
 - Game package references ([references.md](references.md)): soft references of a package that has not been opened come from a name-map scan; a package path stored as a plain FName shows as a soft reference, and an entry that names a package with a trailing number also names every numbered variant of it. Soft references held in strings or in native serialization other than data table rows are not found. Refinement lasts for the editor session. The game has no package size data, so the Size Map shows no sizes. `FShaderMapResource::IsValidShaderIndex` call sites and the D3D12 root CBV skip are not added.
 - A game update needs a new jmap and the layout steps of [game-update.md](game-update.md); the profile is validated for DBD 10.2.2 only.
 
+## Map Generator
+
+- Tile choice is uniform among the matching candidates; the game's tile weights and its native selection rules are not available, so a generated map does not follow the game's tile distribution.
+- The grid origin (centred on the world origin) and the mirroring of tilemap Y against world Y are not derived from game data. The yaw mapping of path tiles is verified only by the fence connections of `Jnk_Garage`; the fences of `Ind_Foundry` have no fence geometry to measure.
+- The counts of generators (7), chests (3), the hatch (1) and exit gates (2) are assumptions; no game data holds them. Generators use the `GeneratorStandard` class at the tile spawn points of type `InteractableObject`.
+- Exit gates spawn only from the escape tiles that the tilemap places, so a map without such a tile has none.
+- Inter-tile quad pieces are not placed. The tiles tag their corner spawners with the quad category (`QCT_*`), but the choice of piece type and the vertices that get a piece are not derivable from the data.
+- Survivor, killer and item spawn points, events and the theme's `ThemeSpawner`/substitution elements are not placed.
+- The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor.
+- The `Paradise` sublevel is added unchanged below the map plane; it is the post-game scene and is not a surround.
+
 ## Packaging and tooling
 
 - The installed build has no Debug/DebugGame/Test game configurations and no prebuilt DDC; symbols ship unstripped. It cannot rebuild engine modules from source; plugin sources are included for reference and plugin rebuilds with Visual Studio.
