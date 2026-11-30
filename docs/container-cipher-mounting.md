@@ -1,6 +1,6 @@
 # Container cipher and mounting
 
-The game ships 307 IoStore containers (`.utoc/.ucas`), 307 `.pak` files and `global.utoc` under `<GameRoot>\DeadByDaylight\Content\Paks`. The editor reads them in place; nothing is copied or modified. Stock tools (retoc, UnrealPak) cannot read them because the directory index uses a custom cipher.
+The game ships 307 IoStore containers (`.utoc/.ucas`), 307 `.pak` files and `global.utoc` under `<GameRoot>\DeadByDaylight\Content\Paks`. The editor reads them in place; nothing is copied or modified. Stock UnrealPak and stock retoc cannot read them because the directory index uses a custom cipher. The retoc copy in `N:\DBD-UEEditor\retoc` carries the cipher step and reads them (see [Extracting with retoc](#extracting-with-retoc)).
 
 ## Cipher (data driven, `engine.ini`)
 
@@ -26,6 +26,27 @@ The pipeline values are a transcription of [CUE4Parse](https://github.com/Fabian
 | non-index data: AES only | stock |
 
 A pipeline is correct when, for a real container, the decrypted IoStore directory index starts with the mount point string `../../../` and the SHA1 of the decrypted pak index equals the footer's `IndexHash`. Both checks need only the key file and one `.utoc` or `.pak`; the editor log shows the same failures as index errors at mount.
+
+## Extracting with retoc
+
+`N:\DBD-UEEditor\retoc` is a git repository of its own, a clone of [retoc](https://github.com/trumank/retoc). Branch `wip/dbd-directory-index` adds the cipher step of the table above to `read_directory_index` (`retoc/src/lib.rs`): the directory index is XORed with the 36 bytes at `.utoc` header offset 104, cyclically, before the AES pass. `master` is upstream and cannot read the game's containers. The step applies only to encrypted containers, and standard containers keep those header bytes zeroed.
+
+Build (needs `cargo`):
+
+```console
+cd N:\DBD-UEEditor\retoc
+cargo build --release
+```
+
+The binary is `N:\DBD-UEEditor\retoc\target\release\retoc.exe`. It takes the key as `--aes-key`; the value is the one line of the key file described under [Key](#key), and the file itself stays outside the repositories.
+
+```console
+retoc.exe --aes-key "<key value>" list "<GameRoot>\DeadByDaylight\Content\Paks\pakchunk2072-Windows.utoc"
+retoc.exe --aes-key "<key value>" unpack "<GameRoot>\DeadByDaylight\Content\Paks\pakchunk2072-Windows.utoc" <out dir>
+retoc.exe --aes-key "<key value>" to-legacy "<GameRoot>\DeadByDaylight\Content\Paks" <out dir>
+```
+
+`pakchunk2072-Windows.utoc` lists 101 entries and unpacks 100 files with this build; the stock build exits with `failed to fill whole buffer` on the same container.
 
 ## Key
 
