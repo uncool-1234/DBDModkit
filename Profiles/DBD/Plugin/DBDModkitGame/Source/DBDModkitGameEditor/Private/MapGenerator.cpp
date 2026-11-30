@@ -185,6 +185,51 @@ namespace
 		return true;
 	}
 
+	bool ReadBoolField(const UStruct* Struct, const void* Container, const TCHAR* Field, bool& Out)
+	{
+		const FBoolProperty* Prop = CastField<FBoolProperty>(Struct->FindPropertyByName(FName(Field)));
+		if (!Prop)
+		{
+			return false;
+		}
+		Out = Prop->GetPropertyValue(Prop->ContainerPtrToValuePtr<void>(Container));
+		return true;
+	}
+
+	// Enum value name of an enum or byte property without the "EnumName::" prefix.
+	bool ReadEnumNameField(const UStruct* Struct, const void* Container, const TCHAR* Field, FString& Out)
+	{
+		const FProperty* Prop = Struct->FindPropertyByName(FName(Field));
+		if (!Prop)
+		{
+			return false;
+		}
+		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
+		const UEnum* Enum = nullptr;
+		int64 Number = 0;
+		if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Prop))
+		{
+			Enum = EnumProp->GetEnum();
+			Number = EnumProp->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value);
+		}
+		else if (const FByteProperty* ByteProp = CastField<FByteProperty>(Prop))
+		{
+			Enum = ByteProp->Enum;
+			Number = ByteProp->GetPropertyValue(Value);
+		}
+		if (!Enum)
+		{
+			return false;
+		}
+		Out = Enum->GetNameStringByValue(Number);
+		int32 Separator = INDEX_NONE;
+		if (Out.FindLastChar(TEXT(':'), Separator))
+		{
+			Out.MidInline(Separator + 1);
+		}
+		return true;
+	}
+
 	// Asset data of every asset with the given name under the package path, base-game copies before DLC copies, then by package path.
 	TArray<FAssetData> FindAssetsByName(const UClass* Class, const TCHAR* PackagePath, const TCHAR* AssetName)
 	{
@@ -264,8 +309,9 @@ namespace
 		return Name.Contains(TEXT("Backup")) || Name.Contains(TEXT("backup")) || Name.Contains(TEXT("_OLD")) || Name.Contains(TEXT("_old"));
 	}
 
-	TArray<FTileEntry> BuildTileCatalogue(const TArray<FString>& TileFolders)
+	TArray<FTileEntry> BuildTileCatalogue(const TArray<FString>& TileFolders, int32& OutSkippedEvent)
 	{
+		OutSkippedEvent = 0;
 		TArray<FTileEntry> Catalogue;
 		UClass* TileClass = LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.Tile"));
 		if (!TileClass)
@@ -312,6 +358,14 @@ namespace
 			}
 
 			const void* Cdo = Class->GetDefaultObject();
+			bool bReplacement = false, bOutOfWorld = false;
+			ReadBoolField(Class, Cdo, TEXT("Replacement"), bReplacement);
+			ReadBoolField(Class, Cdo, TEXT("IsOutOfWorldTile"), bOutOfWorld);
+			if (bReplacement || bOutOfWorld)
+			{
+				++OutSkippedEvent;
+				continue;
+			}
 			FTileEntry Entry;
 			Entry.Class = Class;
 			Entry.Name = Name;
@@ -578,40 +632,6 @@ namespace
 		int32 SkippedSpawners = 0;
 	};
 
-	// Enum value name of an enum or byte property without the "EnumName::" prefix.
-	bool ReadEnumNameField(const UStruct* Struct, const void* Container, const TCHAR* Field, FString& Out)
-	{
-		const FProperty* Prop = Struct->FindPropertyByName(FName(Field));
-		if (!Prop)
-		{
-			return false;
-		}
-		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
-		const UEnum* Enum = nullptr;
-		int64 Number = 0;
-		if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Prop))
-		{
-			Enum = EnumProp->GetEnum();
-			Number = EnumProp->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value);
-		}
-		else if (const FByteProperty* ByteProp = CastField<FByteProperty>(Prop))
-		{
-			Enum = ByteProp->Enum;
-			Number = ByteProp->GetPropertyValue(Value);
-		}
-		if (!Enum)
-		{
-			return false;
-		}
-		Out = Enum->GetNameStringByValue(Number);
-		int32 Separator = INDEX_NONE;
-		if (Out.FindLastChar(TEXT(':'), Separator))
-		{
-			Out.MidInline(Separator + 1);
-		}
-		return true;
-	}
-
 	bool ReadNumberField(const UStruct* Struct, const void* Container, const TCHAR* Field, double& Out)
 	{
 		const FNumericProperty* Prop = CastField<FNumericProperty>(Struct->FindPropertyByName(FName(Field)));
@@ -621,17 +641,6 @@ namespace
 		}
 		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
 		Out = Prop->IsFloatingPoint() ? Prop->GetFloatingPointPropertyValue(Value) : static_cast<double>(Prop->GetSignedIntPropertyValue(Value));
-		return true;
-	}
-
-	bool ReadBoolField(const UStruct* Struct, const void* Container, const TCHAR* Field, bool& Out)
-	{
-		const FBoolProperty* Prop = CastField<FBoolProperty>(Struct->FindPropertyByName(FName(Field)));
-		if (!Prop)
-		{
-			return false;
-		}
-		Out = Prop->GetPropertyValue(Prop->ContainerPtrToValuePtr<void>(Container));
 		return true;
 	}
 
@@ -1183,13 +1192,14 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		return Fail(OutError, OutError);
 	}
 
-	const TArray<FTileEntry> Catalogue = [&Theme]()
+	int32 SkippedEventTiles = 0;
+	const TArray<FTileEntry> Catalogue = [&Theme, &SkippedEventTiles]()
 	{
-		TArray<FTileEntry> Result = BuildTileCatalogue(Theme.TileFolders);
+		TArray<FTileEntry> Result = BuildTileCatalogue(Theme.TileFolders, SkippedEventTiles);
 		Result.Sort([](const FTileEntry& A, const FTileEntry& B) { return A.AssetPath < B.AssetPath; });
 		return Result;
 	}();
-	UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme %s, %d tile classes in %s"), *Theme.Name, Catalogue.Num(), *FString::Join(Theme.TileFolders, TEXT(", ")));
+	UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme %s, %d tile classes in %s, %d event or out-of-world tile classes left out"), *Theme.Name, Catalogue.Num(), *FString::Join(Theme.TileFolders, TEXT(", ")), SkippedEventTiles);
 	if (Catalogue.IsEmpty())
 	{
 		return Fail(OutError, FString::Printf(TEXT("No tile classes for theme %s"), *Theme.Name));
