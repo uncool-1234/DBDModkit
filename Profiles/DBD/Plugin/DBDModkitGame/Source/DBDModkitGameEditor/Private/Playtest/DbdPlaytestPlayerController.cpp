@@ -3,6 +3,7 @@
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -17,6 +18,13 @@ namespace
 	constexpr float MouseScale = 0.5f;
 	constexpr float IdleSpeedThreshold = 10.f;
 	constexpr int32 AnimVariableCount = 7;
+	const TCHAR* const PartComponentPrefix = TEXT("PlaytestPart_");
+	const TCHAR* const SurvivorPartMeshes[] =
+	{
+		TEXT("/S01/ArtAssets/Models/Heads/SKM_DF_Head00.SKM_DF_Head00"),
+		TEXT("/S01/ArtAssets/Models/Torsos/SKM_DF_Torso01.SKM_DF_Torso01"),
+		TEXT("/S01/ArtAssets/Models/Legs/SKM_DF_Leg01.SKM_DF_Leg01"),
+	};
 
 	bool IsNumericProperty(const FProperty* Property)
 	{
@@ -90,12 +98,58 @@ void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
 	USkeletalMeshComponent* Mesh = Survivor->GetMesh();
 	Mesh->PrimaryComponentTick.AddPrerequisite(this, PrimaryActorTick);
 
+	// The survivor's mesh has no visible geometry, so a tick option that depends on it being rendered would freeze the pose of the parts.
+	Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	const int32 Parts = AttachSurvivorParts(Survivor);
+	UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest: %d/%d survivor parts attached"), Parts, UE_ARRAY_COUNT(SurvivorPartMeshes));
+
 	ResolvedAnimClass.Reset();
 	bWarnedNoAnimInstance = false;
 	if (UAnimInstance* AnimInstance = Mesh->GetAnimInstance())
 	{
 		ResolveAnimProperties(Survivor, AnimInstance);
 	}
+}
+
+int32 ADbdPlaytestPlayerController::AttachSurvivorParts(ACharacter* Survivor)
+{
+	TInlineComponentArray<USkeletalMeshComponent*> Existing(Survivor);
+	for (const USkeletalMeshComponent* Component : Existing)
+	{
+		if (Component->GetName().StartsWith(PartComponentPrefix))
+		{
+			return 0;
+		}
+	}
+
+	USkeletalMeshComponent* Leader = Survivor->GetMesh();
+	int32 Attached = 0;
+	for (const TCHAR* Path : SurvivorPartMeshes)
+	{
+		USkeletalMesh* PartMesh = LoadObject<USkeletalMesh>(nullptr, Path);
+		if (!PartMesh)
+		{
+			UE_LOG(LogDbdPlaytest, Warning, TEXT("Playtest: survivor part %s not found"), Path);
+			continue;
+		}
+		USkeletalMeshComponent* Part = NewObject<USkeletalMeshComponent>(Survivor, FName(FString(PartComponentPrefix) + PartMesh->GetName()));
+		Part->SetSkeletalMeshAsset(PartMesh);
+		Part->SetupAttachment(Leader);
+		Part->RegisterComponent();
+		Part->SetLeaderPoseComponent(Leader);
+		++Attached;
+	}
+	return Attached;
+}
+
+void ADbdPlaytestPlayerController::UpdateRotation(float DeltaTime)
+{
+	// The engine applies and clears RotationInput inside PlayerTick, after this frame's input was read; mouse look must be added here.
+	float DeltaX = 0.f, DeltaY = 0.f;
+	GetInputMouseDelta(DeltaX, DeltaY);
+	RotationInput.Yaw += DeltaX * MouseScale;
+	RotationInput.Pitch += DeltaY * MouseScale;
+	Super::UpdateRotation(DeltaTime);
 }
 
 void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
@@ -192,17 +246,6 @@ void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
 	if (Right != 0.f)
 	{
 		Survivor->AddMovementInput(YawMatrix.GetUnitAxis(EAxis::Y), Right);
-	}
-
-	float DeltaX = 0.f, DeltaY = 0.f;
-	GetInputMouseDelta(DeltaX, DeltaY);
-	if (DeltaX != 0.f)
-	{
-		AddYawInput(DeltaX * MouseScale);
-	}
-	if (DeltaY != 0.f)
-	{
-		AddPitchInput(-DeltaY * MouseScale);
 	}
 
 	if (WasInputKeyJustPressed(EKeys::C))

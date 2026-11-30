@@ -15,8 +15,11 @@ class ADbdPlaytestPlayerController : public APlayerController
 public:
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void PlayerTick(float DeltaTime) override;
+	virtual void UpdateRotation(float DeltaTime) override;
 
 private:
+	// Adds the visible body parts as followers of the survivor's mesh, which carries the skeleton and the anim instance. Returns the number of parts attached.
+	int32 AttachSurvivorParts(class ACharacter* Survivor);
 	// Resolves the animation variables of the mesh's current anim instance class; re-run when the class changes.
 	void ResolveAnimProperties(class ACharacter* Survivor, class UAnimInstance* AnimInstance);
 	void FeedAnimProperties(class ACharacter* Survivor, class UAnimInstance* AnimInstance);
