@@ -40,6 +40,7 @@ namespace
 	const TCHAR* MapsTableName = TEXT("ProceduralMaps");
 	const TCHAR* GenerationDataPackage = TEXT("/Game/ProceduralLevelGeneration/ProceduralGenerationData");
 	const TCHAR* ExitGateType = TEXT("ExitGate");
+	const TCHAR* LevelGeneratorClassPath = TEXT("/Game/ProceduralLevelGeneration/LevelGenerator.LevelGenerator_C");
 	const TCHAR* ExitElementFolder = TEXT("/Interactable/Escape/");
 	const TCHAR* GeneratorClassPath = TEXT("/Game/Blueprints/GameplayElements/Interactable/Generator/GeneratorStandard.GeneratorStandard_C");
 	const TCHAR* GeneratorSpawnPointType = TEXT("InteractableObject");
@@ -564,6 +565,7 @@ namespace
 		FSoftObjectPath Blueprint;
 		int32 Min = 0;
 		int32 Max = 0;
+		double MinDistance = 0.0; // in tiles, 0 when the entry has none
 	};
 
 	struct FElementStats
@@ -604,6 +606,18 @@ namespace
 		{
 			Out.MidInline(Separator + 1);
 		}
+		return true;
+	}
+
+	bool ReadNumberField(const UStruct* Struct, const void* Container, const TCHAR* Field, double& Out)
+	{
+		const FNumericProperty* Prop = CastField<FNumericProperty>(Struct->FindPropertyByName(FName(Field)));
+		if (!Prop)
+		{
+			return false;
+		}
+		const void* Value = Prop->ContainerPtrToValuePtr<void>(Container);
+		Out = Prop->IsFloatingPoint() ? Prop->GetFloatingPointPropertyValue(Value) : static_cast<double>(Prop->GetSignedIntPropertyValue(Value));
 		return true;
 	}
 
@@ -658,13 +672,14 @@ namespace
 			int64 Value = 0;
 			if (ReadIntField(Struct, Element, TEXT("MinPopulation"), Value)) Entry.Min = static_cast<int32>(Value);
 			if (ReadIntField(Struct, Element, TEXT("MaxPopulation"), Value)) Entry.Max = static_cast<int32>(Value);
+			ReadNumberField(Struct, Element, TEXT("MinDistance"), Entry.MinDistance);
 			Entries.Add(MoveTemp(Entry));
 		});
 		return Entries;
 	}
 
-	// Integer count fields of the tilemap's row in the ProceduralMaps table.
-	bool ReadMapRow(const FString& TileMapName, TMap<FString, int64>& OutFields)
+	// Count and distance fields of the tilemap's row in the ProceduralMaps table.
+	bool ReadMapRow(const FString& TileMapName, TMap<FString, double>& OutFields)
 	{
 		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), TEXT("/Game/Data"), MapsTableName))
 		{
@@ -678,10 +693,10 @@ namespace
 			{
 				continue;
 			}
-			for (const TCHAR* Field : { TEXT("HookMinCount"), TEXT("HookMaxCount"), TEXT("BookShelvesMinCount"), TEXT("BookShelvesMaxCount"), TEXT("LivingWorldObjectsMinCount"), TEXT("LivingWorldObjectsMaxCount") })
+			for (const TCHAR* Field : { TEXT("HookMinCount"), TEXT("HookMaxCount"), TEXT("BookShelvesMinCount"), TEXT("BookShelvesMaxCount"), TEXT("LivingWorldObjectsMinCount"), TEXT("LivingWorldObjectsMaxCount"), TEXT("HookMinDistance"), TEXT("BookShelvesMinDistance") })
 			{
-				int64 Value = 0;
-				if (ReadIntField(Table->GetRowStruct(), *Row, Field, Value))
+				double Value = 0;
+				if (ReadNumberField(Table->GetRowStruct(), *Row, Field, Value))
 				{
 					OutFields.Add(Field, Value);
 				}
@@ -713,6 +728,33 @@ namespace
 		{
 			Items.Swap(Index, Stream.RandRange(0, Index));
 		}
+	}
+
+	// Minimum distance in tiles between two objectives of a kind, from the LevelGenerator defaults; 0 when absent.
+	double ReadLevelGeneratorDistance(const TCHAR* Field)
+	{
+		const UClass* Class = LoadObject<UClass>(nullptr, LevelGeneratorClassPath);
+		double Value = 0.0;
+		if (Class)
+		{
+			ReadNumberField(Class, Class->GetDefaultObject(), Field, Value);
+		}
+		return FMath::Max(Value, 0.0);
+	}
+
+	// Indexes into Locations in order, skipping any closer than MinDistance (2D) to an index already taken, until Target are taken.
+	TArray<int32> PickSpaced(const TArray<FVector>& Locations, int32 Target, double MinDistance)
+	{
+		TArray<int32> Picks;
+		for (int32 Index = 0; Index < Locations.Num() && Picks.Num() < Target; ++Index)
+		{
+			const bool bTooClose = MinDistance > 0.0 && Picks.ContainsByPredicate([&](int32 Taken) { return FVector::Dist2D(Locations[Taken], Locations[Index]) < MinDistance; });
+			if (!bTooClose)
+			{
+				Picks.Add(Index);
+			}
+		}
+		return Picks;
 	}
 
 	// Exit gate elements live under Interactable/Escape and have "Escape" in their name; hatches and blockers share the folder.
@@ -810,7 +852,7 @@ namespace
 			}
 		}
 
-		TMap<FString, int64> MapRow;
+		TMap<FString, double> MapRow;
 		ReadMapRow(TileMapName, MapRow);
 		TArray<FPopulationEntry> Population, Managed;
 		TArray<FAssetData> DataAssets;
@@ -828,8 +870,8 @@ namespace
 
 		auto RowRange = [&MapRow](const TCHAR* MinField, const TCHAR* MaxField, int32& OutMin, int32& OutMax)
 		{
-			const int64* Min = MapRow.Find(MinField);
-			const int64* Max = MapRow.Find(MaxField);
+			const double* Min = MapRow.Find(MinField);
+			const double* Max = MapRow.Find(MaxField);
 			if (Min && Max && *Min >= 0)
 			{
 				OutMin = static_cast<int32>(*Min);
@@ -896,10 +938,30 @@ namespace
 				Target = Spawners.Num();
 			}
 
-			int32 Spawned = 0;
-			for (int32 Index = 0; Index < Target; ++Index)
+			double MinDistance = 0.0;
+			if (const FPopulationEntry* ManagedEntry = Managed.FindByPredicate([&TypeName](const FPopulationEntry& E) { return E.TypeName == TypeName; }))
 			{
-				const FElementSpawner& Spawner = Spawners[Index];
+				MinDistance = ManagedEntry->MinDistance;
+			}
+			const double* RowDistance = TypeName == TEXT("MeatLocker_Small") ? MapRow.Find(TEXT("HookMinDistance")) : TypeName == TEXT("Bookshelves") ? MapRow.Find(TEXT("BookShelvesMinDistance")) : nullptr;
+			if (RowDistance && *RowDistance > 0.0)
+			{
+				MinDistance = *RowDistance;
+			}
+			if (TypeName == TEXT("Searchable")) MinDistance = ReadLevelGeneratorDistance(TEXT("MinProximityBetweenChests"));
+			else if (TypeName == TEXT("Hatch")) MinDistance = ReadLevelGeneratorDistance(TEXT("MinProximityBetweenHatches"));
+			TArray<FVector> Locations;
+			for (const FElementSpawner& Candidate : Spawners)
+			{
+				Locations.Add(Candidate.Component->GetComponentLocation());
+			}
+			const TArray<int32> Picks = bRanged ? PickSpaced(Locations, Target, MinDistance * CellWorldSize) : PickSpaced(Locations, Target, 0.0);
+			const int32 Short = Target - Picks.Num();
+
+			int32 Spawned = 0;
+			for (const int32 PickIndex : Picks)
+			{
+				const FElementSpawner& Spawner = Spawners[PickIndex];
 				float TotalWeight = 0.f;
 				for (const TPair<FSoftObjectPath, float>& Element : Spawner.Elements) TotalWeight += Element.Value;
 				float Roll = Stream.FRand() * TotalWeight;
@@ -924,14 +986,14 @@ namespace
 					UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: element class %s of %s did not load"), *Chosen->Key.ToString(), *TypeName);
 				}
 			}
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d assumed=%d"), *TypeName, Target, Spawners.Num(), Spawned, bAssumed ? 1 : 0);
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d assumed=%d short=%d"), *TypeName, Target, Spawners.Num(), Spawned, bAssumed ? 1 : 0, Short);
 			Stats.Spawned += Spawned;
 			++Stats.TypeCount;
 		}
 
 		if (!SpawnersByType.Contains(ExitGateType))
 		{
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=0 spawners=0 spawned=0 assumed=1"), ExitGateType);
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=0 spawners=0 spawned=0 assumed=1 short=0"), ExitGateType);
 		}
 
 		if (UClass* GeneratorClass = LoadObject<UClass>(nullptr, GeneratorClassPath))
@@ -946,13 +1008,18 @@ namespace
 				}
 			}
 			ShuffleWithStream(Matching, Stream);
-			const int32 Target = FMath::Min(AssumedGeneratorCount, Matching.Num());
-			for (int32 Index = 0; Index < Target; ++Index)
+			TArray<FVector> Locations;
+			for (const USceneComponent* Point : Matching)
 			{
-				SpawnElement(World, GeneratorClass, Matching[Index]->GetComponentTransform(), TEXT("Generator"), Index);
+				Locations.Add(Point->GetComponentLocation());
 			}
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element Generator target=%d spawners=%d spawned=%d assumed=1"), Target, Matching.Num(), Target);
-			Stats.Spawned += Target;
+			const TArray<int32> Picks = PickSpaced(Locations, AssumedGeneratorCount, ReadLevelGeneratorDistance(TEXT("MinProximityBetweenGenerators")) * CellWorldSize);
+			for (int32 Index = 0; Index < Picks.Num(); ++Index)
+			{
+				SpawnElement(World, GeneratorClass, Matching[Picks[Index]]->GetComponentTransform(), TEXT("Generator"), Index);
+			}
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element Generator target=%d spawners=%d spawned=%d assumed=1 short=%d"), AssumedGeneratorCount, Matching.Num(), Picks.Num(), AssumedGeneratorCount - Picks.Num());
+			Stats.Spawned += Picks.Num();
 			++Stats.TypeCount;
 		}
 		else
