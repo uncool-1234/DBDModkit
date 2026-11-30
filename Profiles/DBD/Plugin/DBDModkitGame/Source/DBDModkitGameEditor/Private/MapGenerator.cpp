@@ -57,6 +57,7 @@ namespace
 	const TCHAR* NumbersLayerName = TEXT("Numbers");
 	const TCHAR* TypesLayerName = TEXT("Types");
 	const TCHAR* PathsLayerName = TEXT("Paths");
+	const TCHAR* BlockerTypeName = TEXT("Blocker");
 
 	// Enum values of the game (jmap enums ETileType, EDensity, EPathType). A layer index k holds the value k+1.
 	constexpr int32 TileTypeAny = 2;
@@ -93,6 +94,7 @@ namespace
 		FString AssetPath;
 		int32 Type = 0;
 		int32 Number = 0;
+		bool bAnyNumber = false; // a Blocker tile with a MaximumCount and no Number matches every cell Number
 		int32 Density = 0;
 		int32 Path = 0;
 		int32 Width = 1;
@@ -376,6 +378,9 @@ namespace
 			if (ReadIntField(Class, Cdo, TEXT("Path"), Value)) Entry.Path = static_cast<int32>(Value);
 			if (ReadIntField(Class, Cdo, TEXT("Number"), Value)) Entry.Number = static_cast<int32>(Value);
 			if (ReadIntField(Class, Cdo, TEXT("MaximumCount"), Value)) Entry.MaximumCount = static_cast<int32>(Value);
+			FString TypeName;
+			ReadEnumNameField(Class, Cdo, TEXT("Type"), TypeName);
+			Entry.bAnyNumber = Entry.Number == 0 && Entry.MaximumCount > 0 && TypeName == BlockerTypeName;
 			FVector2D Dimension(1.0, 1.0);
 			ReadVector2DField(Class, Cdo, TEXT("Dimension"), Dimension);
 			Entry.Width = FMath::Max(1, FMath::RoundToInt(Dimension.X));
@@ -487,7 +492,7 @@ namespace
 		for (int32 TileIndex = 0; TileIndex < Catalogue.Num(); ++TileIndex)
 		{
 			const FTileEntry& Tile = Catalogue[TileIndex];
-			if (!TypeMatches(Cell.Type, Tile.Type) || Tile.Number != Cell.Number)
+			if (!TypeMatches(Cell.Type, Tile.Type) || (!Tile.bAnyNumber && Tile.Number != Cell.Number))
 			{
 				continue;
 			}
