@@ -457,7 +457,11 @@ Stage 'assemble' {
   Robo $raw $EngOut @('/MIR', '/XJ', '/COPY:DAT', '/DCOPY:DAT', '/R:2', '/W:5', '/MT:16', '/XF', '*.pdb', '*.obj', '/XD', 'Documentation', 'Templates', 'FeaturePacks')
   $suzieOut = Join-Path $EngOut 'Engine\Plugins\Modkit\Suzie'
   Info "Profile $ProfileName and Tools -> $suzieOut"
-  Robo $Prof (Join-Path $suzieOut "Profiles\$ProfileName") @('/MIR', '/XD', (Join-Path $Prof 'Plugin'), '__pycache__')
+  # The test references (golden dump, sweep lists) list the game's types and assets and stay on the developer machine.
+  $profOut = Join-Path $suzieOut "Profiles\$ProfileName"
+  $profLocal = @('data\golden', 'sweeps')
+  Robo $Prof $profOut (@('/MIR', '/XD', (Join-Path $Prof 'Plugin'), '__pycache__') + @($profLocal | ForEach-Object { Join-Path $Prof $_ }))
+  foreach ($d in $profLocal) { $p = Join-Path $profOut $d; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
   Robo (Join-Path $SuzieRoot 'Tools') (Join-Path $suzieOut 'Tools') @('/MIR', '/XD', 'bin', 'obj', '__pycache__')
   $reg = (Get-Content (Join-Path $PSScriptRoot 'EngineRoot\Register Engine.bat') -Raw).Replace('@ENGINE_ID@', $Proj.engine_id)
   [IO.File]::WriteAllText((Join-Path $EngOut 'Register Engine.bat'), $reg)

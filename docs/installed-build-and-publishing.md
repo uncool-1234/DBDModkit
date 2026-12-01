@@ -44,7 +44,8 @@ Console: each stage header shows its number, the minutes since the start and the
 | installed engine, trimmed, as `UnrealEngine-5.7.4-DBD\` with `Register Engine.bat` | the AES key file or any key value |
 | `DBDMount-Template` (uproject, `Config`, `Content`) | game files, paks, extracted assets |
 | `VERSION.txt` | a `ModkitData` folder or a `ModkitLocal.ini` |
-| the DBD Suzie profile (inside the engine plugin; it holds no type data, and its test references `data/golden` and `sweeps/` list names of the game's types and assets) | the jmap (the user supplies it) |
+| the DBD Suzie profile (inside the engine plugin; it holds no type data) | the jmap (the user supplies it) |
+| | the profile's test references `data/golden` and `sweeps/` (they list the game's types and assets; the gate scripts take `-Sweeps` and a golden dump from the machine that runs them) |
 
 The engine is a modified fork of Epic's source; redistribution is limited by the Unreal Engine EULA. Hand the build only to people who may hold UE source/binaries.
 

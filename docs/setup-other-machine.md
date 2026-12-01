@@ -198,6 +198,6 @@ Expected: Blueprint sweep CLEAN >= 529, DIRTY <= 2, CRASH 0; material sweep PASS
 
 This folder contains a **modified Unreal Engine 5.7.4** built from Epic's source. Unreal Engine is subject to the Unreal Engine End User License Agreement; redistributing built engine binaries or source is permitted only under that EULA (source access is granted to registered licensees and sharing is limited to other licensees). Do not share this package publicly.
 `Suzie` is a fork of trumank/Suzie (MIT, see its `LICENSE`).
-**No game content, assets or encryption keys are included.** The profile's test references (`data/golden`, `sweeps/`) list names of the game's types and assets. The jmap and the key file are yours. Dead by Daylight and its assets belong to Behaviour Interactive.
+**No game content, assets or encryption keys are included**, and no test references of the profile (`data/golden`, `sweeps/`). The jmap and the key file are yours. Dead by Daylight and its assets belong to Behaviour Interactive.
 
 Known limitations of this build: [limitations.md](limitations.md).
