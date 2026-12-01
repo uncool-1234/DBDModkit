@@ -83,6 +83,7 @@ Present state of gaps; nothing here is a plan.
 - The installed build has no Debug/DebugGame/Test game configurations and no prebuilt DDC; symbols ship unstripped. It cannot rebuild engine modules from source; plugin sources are included for reference and plugin rebuilds with Visual Studio.
 - No second game profile exists; the `game/dbd` `FShaderMapContent` field makes the installed build specific to DBD.
 - `check-layers.ps1` is a text grep, not a parser.
+- The container filter takes a container named like the game's (`pakchunk<n>-Windows`) with an id of the game's chunk table as the game's own; a mod container with such a name is mounted ([asset-loader.md](asset-loader.md#containers)).
 - No tool detects or derives a changed container cipher or pak footer; a game update that changes them shows only as containers that fail to mount. The reference is CUE4Parse ([container-cipher-mounting.md](container-cipher-mounting.md)).
 - The `FShaderMapContent` field is compiled into the engine (`game/dbd`). Uniform buffer layouts are profile data, but a new game version needs a minidump and `oatmealf-5.7` to regenerate them, so a jmap alone does not give a working editor for a game version whose layouts differ. Only additive layout changes can be translated.
 - No tool lists the cooked uniform buffer layout hashes or memory image type layouts offline; a layout difference is found through the `oatmealf-5.7` report and the editor log ([game-update.md](game-update.md)).

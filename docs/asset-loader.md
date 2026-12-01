@@ -17,7 +17,7 @@ Toolbar button **Asset Loader** (level editor toolbar, User section; the tooltip
 
 - The left list holds every package of the game's premade asset registry (Name, Path, Type columns, search on name or path). Space or the context menu toggles the checks of the selected rows. The right list has a remove button per row and its own search. Counts read "M of N items" while a search is active.
 - **Load dependencies** applies to Only selected; it is disabled in the other modes.
-- **Mount non-vanilla pakchunks** (off by default, every mode): also mount containers in the game's Paks folder that are not in the profile's vanilla list, such as installed mods ([Containers](#containers)). Disabled when the profile has no vanilla list.
+- **Mount non-vanilla pakchunks** (off by default, every mode): also mount containers in the game's Paks folder that are not the game's own, such as installed mods ([Containers](#containers)). Disabled when the profile has no vanilla list.
 - Apply is disabled in Only selected with nothing checked (tooltip: "Select at least one asset, or choose None.").
 - Apply writes both files below. When the result differs from the filter the editor started with, a prompt offers to restart; the restart goes through the editor's own restart (unsaved packages are offered for saving, the command line is kept).
 - The window reads its own copy of the premade registry, so hidden packages stay listed and can be selected again.
@@ -80,9 +80,11 @@ Suzie (`AssetLoader/MountedAssetCue.cpp`) binds the engine's `UE::ContentBrowser
 
 ## Containers
 
-The profile's `[Containers] VanillaList` names a file (DBD: `vanilla_containers.txt`, the 307 `pakchunk<n>-Windows` containers of the unmodified game) with one container file name without extension per line. With such a list, a `.pak` (and the IoStore container of the same name) in the game's Paks folder or one of its subfolders is mounted only when its name is listed, unless `MountNonVanillaContainers=true` or `-ModkitAllContainers`. `global.utoc` and containers outside the game's Paks folder are never filtered. Log lines: `Modkit: vanilla container list '<file>': <n> containers.`, per skipped file `Modkit: skipping non-vanilla container <file>.` and a summary with the count.
+The engine mounts only the game's own containers from the game's Paks folder and its subfolders; installed mods stay unmounted unless `MountNonVanillaContainers=true` or `-ModkitAllContainers`. `global.utoc` and containers outside the game's Paks folder are never filtered.
 
-After a game update the list is regenerated from an unmodified install ([game-update.md](game-update.md)).
+- The game's own containers come from the chunk table the game ships (DBD: `Config/DefaultDBDChunking.ini` in `pakchunk4-Windows.pak`), named by the profile's `[Containers]` keys `ChunkTableContainer`, `ChunkTableFile`, `ChunkTableSection` and `ChunkContainerName` ([profile-format.md](profile-format.md)). The engine mounts `ChunkTableContainer` first, reads every `PakId` of the section's `+PakDefinitions=` lines and its `LeftoverPakId`, and then mounts a container only when its name matches `ChunkContainerName` (`pakchunk<n>-Windows`) with `<n>` among those ids. Any other name is not the game's own. The table follows the installed game, so a game update needs no profile change. While non-vanilla containers are mounted, the table is not read.
+- When the table cannot be read, the profile's `[Containers] VanillaList` (a file of container base names) is used if it has one; otherwise every container is mounted.
+- Log lines: `Modkit: mounted <pak> first for the chunk table.`, `Modkit: chunk table '<file>' from <container>: <n> chunk ids.` (DBD 10.2.2: 334), or a warning `Modkit: chunk table ... could not be read ...` with the fallback; per skipped file `Modkit: skipping non-vanilla container <file>.` and a summary with the count.
 
 ## Replacing a game material instance
 
