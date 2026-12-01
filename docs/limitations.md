@@ -75,7 +75,7 @@ Present state of gaps; nothing here is a plan.
 - Exit gates spawn only from the escape tiles that the tilemap places, so a map without such a tile has none.
 - Inter-tile quad pieces are not placed. The tiles tag their corner spawners with the quad category (`QCT_*`), but the choice of piece type and the vertices that get a piece are not derivable from the data.
 - Survivor, killer and item spawn points, events and the theme's `ThemeSpawner`/substitution elements are not placed.
-- The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor.
+- The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor. A survivor play-test prototype is kept on an unmerged branch ([survivor-playtest.md](survivor-playtest.md)).
 - The `Paradise` sublevel is added unchanged below the map plane; it is the post-game scene and is not a surround.
 
 ## Packaging and tooling
