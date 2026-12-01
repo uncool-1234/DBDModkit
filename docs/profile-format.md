@@ -14,6 +14,7 @@ A profile is a directory `Profiles\<Game>\` of the modkit repository (in an inst
 | `schema/overrides.json` | Suzie | generation policy: abstract rules, class/struct/enum flags, `structs.row_struct` (`keep_super_guarded` or `drop_super`) |
 | `load/skip.json` | Suzie | `skip_export_classes` (exports skipped on load, `include_derived`) and `post_serialize` (handler name per class, provided by the extension) |
 | `load/native_ops.json` | Suzie | structs whose C++ struct ops come from the extension |
+| `game_files.txt` | Suzie, `Suzie.CheckGameFiles` | the game build the profile describes: a `build=<name>` line and lines `<path relative to the Paks folder> <SHA-1>`; Suzie hashes the files at every start and, when one differs or is missing, logs a `LogSuzie` warning `Game files: The installed game is not the build ...` and shows it as an editor notification (not with `-unattended`) |
 | `tags/tags.json` | Suzie, `Suzie.TagInfo` | `tags_ini` (project relative path of the written tag list), `probe_tag` ([tags.md](tags.md)) |
 | `sweeps/` | sweep harness | asset lists; local, not tracked by git ([sweeps-and-verification.md](sweeps-and-verification.md)) |
 | `data/golden/golden.txt.gz` | `golden_diff.py` | golden dump, output of `Suzie.DumpAll`; local file, not tracked by git ([sweeps-and-verification.md](sweeps-and-verification.md)) |
@@ -25,7 +26,7 @@ Types, schema recipes and gameplay tags are not stored in the profile: Suzie der
 
 ## profile.json keys
 
-`format` (integer, `1`; not read by Suzie or the engine), `id`, `description`, `aliases`, `overrides`, `skip`, `tags`, `native_ops`, `extension_module` (game plugin module loaded by Suzie before generation), `conflicting_plugins` (list of `{plugin, disable_switch}`: when such a plugin is enabled and its switch is absent, Suzie idles).
+`format` (integer, `1`; not read by Suzie or the engine), `id`, `description`, `aliases`, `overrides`, `skip`, `tags`, `game_files`, `native_ops`, `extension_module` (game plugin module loaded by Suzie before generation), `conflicting_plugins` (list of `{plugin, disable_switch}`: when such a plugin is enabled and its switch is absent, Suzie idles).
 
 
 ## engine.ini
@@ -141,7 +142,7 @@ CVar `r.CookedShaders.GuardCookedMaterials`: -1 automatic (on when a shader libr
 
 ## Console commands (Suzie)
 
-`Suzie.GenerateNativeTypes` (no argument), `Suzie.VerifyNativeTypes` (no argument; compares each generated type's live property list, sizes and offsets with the jmap), `Suzie.DumpClass <class path>`, `Suzie.DumpAll <file>` (canonical golden dump), `Suzie.TagInfo [tag...|refresh]`. `Suzie.TagInfo refresh` runs `EditorRefreshGameplayTagTree` and prints the tag count; it probes no tags.
+`Suzie.GenerateNativeTypes` (no argument), `Suzie.VerifyNativeTypes` (no argument; compares each generated type's live property list, sizes and offsets with the jmap), `Suzie.DumpClass <class path>`, `Suzie.DumpAll <file>` (canonical golden dump), `Suzie.TagInfo [tag...|refresh]`, `Suzie.CheckGameFiles` (logs each file of `game_files.txt` with the expected and the installed SHA-1, and `match` or `DIFFERS`). `Suzie.TagInfo refresh` runs `EditorRefreshGameplayTagTree` and prints the tag count; it probes no tags.
 
 Asset Loader: `Suzie.AssetLoader.Open` (the window), `Suzie.AssetLoader.Closure <long package name>` (dependency closure), `Suzie.AssetFilter [<package>...]` (filter state per package), `Suzie.MountedAssetCue [<package>...]` (mounted asset stripe per package); [asset-loader.md](asset-loader.md).
 

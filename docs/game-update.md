@@ -22,6 +22,7 @@ The golden dump, the gate values, the profile's `uniform_layouts.txt` and the `g
 | 5 | Memory image layouts | editor log (below) | `[ShaderLayout] TolerateMismatch` entries, `game/dbd` fields |
 | 6 | Gates | `Suzie-fork\Tools\sweep\run_gates.ps1` ([sweeps-and-verification.md](sweeps-and-verification.md)) | new gate values, new golden dump (`Suzie.DumpAll`) |
 | 7 | Version text | `profile.json` `description`, the comment in `engine.ini`, the numbers in the docs | |
+| 8 | Game files | `Suzie.CheckGameFiles` against the new install | its `installed=` hashes and the new version number go into `Profiles\DBD\game_files.txt` (`[profile:dbd]` commit); the next start logs `Game files: 2 files match profile 'dbd'` |
 
 Step 3 needs no tool: the schema recipes change when the game adds or removes members of engine classes, and the startup counters (`types/shadows/skipped`) follow. A struct that the game serializes natively needs struct ops in the game plugin; the editor reports such structs at startup ([native-type-generation.md](native-type-generation.md)), the symptoms of a missing one are in [troubleshooting.md](troubleshooting.md).
 
