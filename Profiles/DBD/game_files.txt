@@ -1,0 +1,5 @@
+; Files of the game build this profile describes: <path relative to the game's Paks folder> <SHA-1>.
+; Suzie compares them at startup and warns when one differs or is missing. Suzie.CheckGameFiles logs the installed hashes.
+build=Dead by Daylight 10.2.2
+global.utoc 10efd6b8421c2fd466a505d69567f4105ae76e34
+pakchunk0-Windows.utoc 47a7297295a91827f02d0b3c760b6a6bee44bbe2

@@ -6,6 +6,7 @@
   "overrides": "schema/overrides.json",
   "skip": "load/skip.json",
   "tags": "tags/tags.json",
+  "game_files": "game_files.txt",
   "conflicting_plugins": [],
   "native_ops": "load/native_ops.json",
   "extension_module": "DBDModkitGame"
