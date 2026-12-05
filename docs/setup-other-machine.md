@@ -36,7 +36,7 @@ The asset registry and the gameplay tags need no step (section 6).
 | GPU | D3D12 capable with Shader Model 5 (GTX 900 / RX 400 or newer, recent driver). The editor runs with `-d3d12 -sm5`; the cooked shaders exist only as `PCD3D_SM5`. Vulkan and SM6 cannot use them. |
 | RAM | 16 GB works; 32 GB is more comfortable for shader compile workers. |
 | Disk | The extracted engine is about 28 GB (Development editor, game target for Development and Shipping; no debug symbols, engine documentation, templates or prebuilt DDC), plus the project DDC (a few GB after first start). The game is about 60 to 70 GB. |
-| Game | Dead by Daylight **10.2.2**, the version the shader layouts of this build match. Another version needs the jmap of that version and can show layout differences. |
+| Game | Dead by Daylight **10.3.1**, the version the shader layouts of this build match. Another version needs the jmap of that version and can show layout differences. |
 
 ## 2. Engine registration
 
@@ -77,7 +77,7 @@ The profile's `project.json` names the game and the data files that the window s
 Profile=D:/DBDModkit/UnrealEngine-5.7.4-DBD/Engine/Plugins/Modkit/Suzie/Profiles/DBD
 GameRoot=C:/Program Files (x86)/Steam/steamapps/common/Dead by Daylight
 KeyFile=D:/DBDModkit/Work/DBDMount/ModkitData/dbd-aes.txt
-Jmap=D:/DBDModkit/Work/DBDMount/ModkitData/DBD-10.2.2.jmap
+Jmap=D:/DBDModkit/Work/DBDMount/ModkitData/DBD-10.3.1.jmap
 ```
 
 | Key | Required | Meaning |
@@ -175,7 +175,7 @@ Expected: Blueprint sweep CLEAN >= 529, DIRTY <= 2, CRASH 0; material sweep PASS
 | `SchemaIt != SchemaEnd` assertion | A game class or struct has reflected members that the schema recipes do not account for (schema-shadow-properties.md). |
 | DataTable assertion in the unversioned loader for a row struct with a natively serialized struct (`BarkRuleDB`) | The `DBDModkitGame` plugin did not load: check it is enabled in the `.uproject` and `LogSuzie` names the extension module. |
 | `Suzie idle: profile 'dbd' needs the game's jmap, ...` | `Jmap=` under `[Local]` in `<project>/ModkitData/ModkitLocal.ini` is missing or names a file that does not exist; put the jmap in `ModkitData` and open the project to fill the `Jmap` row, or pass `-SuzieJmap=<file>`. |
-| Editor start takes about 9 seconds longer than a stock start | Normal: Suzie parses the jmap (180 MB for 10.2.2) at every start. |
+| Editor start takes about 9 seconds longer than a stock start | Normal: Suzie parses the jmap (184 MB for 10.3.1) at every start. |
 | The `Game folder` row is invalid | The folder does not contain `DeadByDaylight\Content\Paks\global.utoc`. Choose the install folder of the game (type the path or use `...`). |
 | A row reports two files | `ModkitData` holds more than one `*.txt` or `*.jmap`; keep one of each. |
 | The game, the engine or a data file moved | Open the project: the window opens for the invalid rows; choose the new paths. After moving the engine, run `Register Engine.bat` in the new engine folder. |
@@ -183,7 +183,7 @@ Expected: Blueprint sweep CLEAN >= 529, DIRTY <= 2, CRASH 0; material sweep PASS
 ## 10. Another game profile or game version
 
 * Everything game specific is **data in a profile folder** (`Suzie\Profiles\<Game>`: `engine.ini` for the engine, `profile.json` + `schema/`, `load/`, `tags/` for Suzie, optional `Plugin/<GamePlugin>` with the only game code). The setup window selects the profile when several exist; `Profile=` in `ModkitData\ModkitLocal.ini` (or `-ModkitProfile=`) names it. The profile's `project.json` names the data files and the game install probe.
-* This installed build is the `game/dbd` branch: besides the generic hooks it contains a `FShaderMapContent` +8 byte field. The DBD 10.2.2 uniform buffer layouts are data in the profile (`uniform_layouts.txt`). A second game needs its own `uniform_layouts.txt` when its uniform buffer layouts differ, and its own engine branch and installed build when engine struct sizes differ.
+* This installed build is the `game/dbd` branch: besides the generic hooks it contains a `FShaderMapContent` +8 byte field. The DBD 10.3.1 uniform buffer layouts are data in the profile (`uniform_layouts.txt`). A second game needs its own `uniform_layouts.txt` when its uniform buffer layouts differ, and its own engine branch and installed build when engine struct sizes differ.
 * New game: create `Profiles/<G2>` from the DBD profile (copy `engine.ini`, `profile.json`, `project.json`, `load/skip.json`, `tags/tags.json`), obtain the game's jmap, put it in `ModkitData`, open the project and fill in the setup window, run `Suzie.VerifyNativeTypes`, run the sweep harness.
 * New DBD version: replace the jmap in `ModkitData` with the one of the new version and restart; types, schema recipes and gameplay tags follow from it. If the file name changes, the ini still names the old file: edit the `Jmap=` line of `ModkitLocal.ini`, or delete the ini and fill in the setup window again. The asset registry follows from the game install. If the game changed its uniform buffer layouts, the profile needs a new `uniform_layouts.txt` (a developer step from a minidump of the game).
 

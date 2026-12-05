@@ -8,7 +8,7 @@ Dead by Daylight and its assets belong to Behaviour Interactive. This repository
 
 ## What you need
 
-- Your own install of the game, version 10.2.2.
+- Your own install of the game, version 10.3.1.
 - The game's AES key, in a text file (one line, `0x` plus 64 hex digits).
 - The game's jmap for that version ([docs/jmap-usmap.md](docs/jmap-usmap.md)).
 - For building from source: access to Unreal Engine source on GitHub (an Epic Games account linked to GitHub), Visual Studio for UE 5.7, and about 350 GB of free disk space.

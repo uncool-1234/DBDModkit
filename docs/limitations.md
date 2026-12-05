@@ -8,14 +8,14 @@ Present state of gaps; nothing here is a plan.
 - Jmap property values that name an object which does not exist at generation time keep the constructor's value (startup log: `unresolvedObjects`; a reference into a class default object is counted as `cdoInternal`). Stock engine classes' default objects are not changed.
 - Jmap values of members the editor does not have (for example stock members deprecated in 5.7.4) are not applied.
 - Values of instanced properties are applied only when every object reference in them lies inside the object being set (for example a class default object's own subobjects). A value with a reference to another object is not applied, and the property keeps the constructor's value.
-- Jmap property values of a kind the editor's property cannot take (for example an enum constant the editor's enum lacks, such as `EDetailMode::DM_Lowest`) keep the constructor's value (startup log: `typeMismatch`, 1779 for DBD 10.2.2).
+- Jmap property values of a kind the editor's property cannot take (for example an enum constant the editor's enum lacks, such as `EDetailMode::DM_Lowest`) keep the constructor's value (startup log: `typeMismatch`, 1820 for DBD 10.3.1).
 - Jmap property values that the editor's type cannot take keep the constructor's value (startup log: `typeMismatch`; for example `DM_Lowest` of `EDetailMode`, a constant the editor's enum lacks).
 - Generated instances have no destructor-call property, and no `InitializationArchetype__<Class>` archetype is created.
 - Disabled nested default subobjects of a native parent are not detected.
 - Generated `UTexture` subclasses are constructible only through the engine `Texture.h` default bodies; they have no resource.
 - Two Chaos cloth structs (`ChaosClothAssetLodTransitionDataCache`, `ChaosClothSimulationLodModel`) and four other stock structs that append data natively are generated as plain structs (reported at startup as natively serialized without struct ops): `ChooserPlayerSettings`, `CommonInputActionDataBase`, `SoftDataRegistryOrTable`, `OpenColorIODisplayConfiguration`.
 - `FTableRowBase` casts in `CSVImportFactory.cpp` and `CompositeDataTable.cpp` are not guarded.
-- Every editor start parses the jmap (about 9 s for DBD 10.2.2); every user needs the jmap of their game version.
+- Every editor start parses the jmap (about 9 s for DBD 10.3.1); every user needs the jmap of their game version.
 
 ## Functions
 
@@ -65,7 +65,7 @@ Present state of gaps; nothing here is a plan.
 - The package filter takes effect at the next editor start. A visible game package that imports a hidden one gets a null import unless a project asset exists at the hidden path. The Asset Loader resolves dependencies from package imports only (hard references); soft references are not followed.
 - Cooking ([cooking.md](cooking.md)): project materials cook with inline shader code compiled against the game's uniform buffer layouts ([cooked-materials-shaders.md](cooked-materials-shaders.md#cooked-layouts)). Only the layout hashes in the cooked code are checked; whether the game renders such materials is untested, and the game's own shader source changes beyond its uniform buffer layouts are unknown. Render passes that exist only in the game have no shaders in a project material's shader map. A command line cook with an explicit `-PACKAGE`/`-COOKDIR` but without `-CookSkipRequests` includes engine packages the game does not contain. A copy of a cooked game StaticMesh does not cook ("Bad MeshDescription"): cooked meshes have no source mesh data.
 - Game package references ([references.md](references.md)): soft references of a package that has not been opened come from a name-map scan; a package path stored as a plain FName shows as a soft reference, and an entry that names a package with a trailing number also names every numbered variant of it. Soft references held in strings or in native serialization other than data table rows are not found. Refinement lasts for the editor session. The game has no package size data, so the Size Map shows no sizes. `FShaderMapResource::IsValidShaderIndex` call sites and the D3D12 root CBV skip are not added.
-- A game update needs a new jmap and the layout steps of [game-update.md](game-update.md); the profile is validated for DBD 10.2.2 only.
+- A game update needs a new jmap and the layout steps of [game-update.md](game-update.md); the profile is validated for DBD 10.3.1 only.
 
 ## Map Generator
 

@@ -19,7 +19,7 @@ No recipe file exists. Suzie compares the game's property list of each editor ty
 - Live properties that the game's list does not contain disappear from the game schema.
 - A type is skipped (counted in `skipped`) when the editor type cannot be resolved or a shadow cannot be built; the warning names the type.
 - Editor types whose short name is shared by several editor types are left alone.
-- Startup counters (`Schema overrides: <types> types, <shadows> shadow properties, <skipped> skipped`; DBD 10.2.2: 50/160/0) match the gate values of the sweep harness.
+- Startup counters (`Schema overrides: <types> types, <shadows> shadow properties, <skipped> skipped`; DBD 10.3.1: 50/160/0) match the gate values of the sweep harness.
 - `-SuzieDumpDerived=<dir>` writes the derived recipe records as `engine_diff.json` for inspection (record keys: top of `Private/Gen/SzJmapSource.cpp`).
 
 ## Aliases and overrides

@@ -18,15 +18,15 @@ Every script compares the project's `Config` folder with the profile's project t
 
 Asset lists: `Profiles/DBD/sweeps/blueprints_531.list`, `materials_200.list`, `plugin_materials_100.list`, `roots_17_failing.txt`. They list the game's asset paths, so git does not track them (`.gitignore`); they are not published; whoever runs the gates keeps a copy.
 
-## Gate values (DBD 10.2.2)
+## Gate values (DBD 10.3.1)
 
-- `Suzie.VerifyNativeTypes`: `types=10163 ok=10004 mismatch=159` (gate: ok >= 10,000 of 10,163; the 159 notes are non-reflected members, vtables, shared pointers, padding).
-- Generation summary: 1,099 new + 20 existing enums, 2,571 structs, 7,592 classes, 14,459 functions; overrides 50 types / 160 shadow properties / 0 skipped.
+- `Suzie.VerifyNativeTypes`: `types=10348 ok=10209 mismatch=139` (gate: ok >= 10,000 of 10,348; the 139 notes are non-reflected members, vtables, shared pointers, padding).
+- Generation summary: 1,102 new + 20 existing enums, 2,539 structs, 7,809 classes, 15,415 functions; overrides 50 types / 160 shadow properties / 0 skipped.
 - Golden dump: no difference to `data/golden/golden.txt.gz` (`golden_diff.py`).
-- Blueprint sweep (531 assets): CLEAN >= 529, DIRTY <= 2 (`BP_ST_Basement01`, `BP_TL_St_2x2_Shrine_Hti`), CRASH 0.
-- Material sweep (200): PASS 200 (nothing visible 42). Plugin materials (100): PASS 100 (nothing visible 12). With `r.SupportSkyAtmosphere=False` the capture background is black, so a material that outputs black counts as nothing visible although it is drawn.
-- DataTable sweep: all sampled tables load.
-- Mount: 307 + 307 containers, 96,267 registry assets, 238 plugin content roots, shader libraries Global 4,741 and DeadByDaylight 164,124 shaders.
+- Blueprint sweep (531 assets): CLEAN >= 530, DIRTY <= 1 (`BP_TL_St_2x2_Shrine_Hti`), CRASH 0.
+- Material sweep (200): PASS 196 (nothing visible 43; the 4 FAIL entries are Simplygon LOD materials that the game no longer contains). Plugin materials (100): PASS 99 (nothing visible 12; the FAIL entry is `/S054/...`, the game's plugin is now `S54`). With `r.SupportSkyAtmosphere=False` the capture background is black, so a material that outputs black counts as nothing visible although it is drawn.
+- DataTable sweep: 300 of 300 sampled tables load.
+- Mount: chunk table 338 ids, 275 plugin content roots, shader libraries Global 4,741 and DeadByDaylight 161,928 shaders.
 
 ## Golden dump
 
