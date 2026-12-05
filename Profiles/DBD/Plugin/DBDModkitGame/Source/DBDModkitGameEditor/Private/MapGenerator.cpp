@@ -65,7 +65,6 @@ namespace
 	constexpr int32 DensityUnspecified = 0;
 	constexpr int32 DensityEmpty = 4;
 	constexpr int32 PathNone = 0;
-	constexpr int32 PathIndexCount = 5; // Paths indexes 0..4 are Straight, DeadEnd, Corner, Crossroads, TJunction
 
 	// Stream index of the tile selection in DBD's layout code. A stream of index i starts after i * 200 advances of the seed.
 	constexpr int32 TileSelectionStream = 4;
@@ -1746,7 +1745,6 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	TArray<FCellData> Cells;
 	Cells.SetNum(MapWidth * MapHeight);
 	int32 CellCount = 0;
-	int32 UnknownPathCount = 0;
 	for (int32 Y = 0; Y < MapHeight; ++Y)
 	{
 		for (int32 X = 0; X < MapWidth; ++X)
@@ -1775,15 +1773,8 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 			FPaperTileInfo PathInfo;
 			if (GetLayerIndex(PathsLayer, X, Y, Index, &PathInfo))
 			{
-				if (Index < PathIndexCount)
-				{
-					Cell.Path = Index + 1;
-					Cell.Flags = FlagsFromPaperTile(PathInfo);
-				}
-				else
-				{
-					++UnknownPathCount;
-				}
+				Cell.Path = Index + 1;
+				Cell.Flags = FlagsFromPaperTile(PathInfo);
 			}
 		}
 	}
@@ -1976,9 +1967,9 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	UE_LOG(LogDbdMapGenerator, Log,
-		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d exact=%d relaxed=%d/%d/%d escapes=%d unmappedFlip=%d unknownPath=%d elements=%d elementTypes=%d skippedSpawners=%d depthOnlyHidden=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d exact=%d relaxed=%d/%d/%d escapes=%d unmappedFlip=%d elements=%d elementTypes=%d skippedSpawners=%d depthOnlyHidden=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
 		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), CoveredCount, UnresolvedCount, ExactCount,
-		RelaxedDropDensity, RelaxedDropPath, RelaxedTypeNumber, EscapeCount, UnmappedFlipCount, UnknownPathCount, ElementStats.Spawned, ElementStats.TypeCount, ElementStats.SkippedSpawners, DepthOnlyHidden, *LightingSummary,
+		RelaxedDropDensity, RelaxedDropPath, RelaxedTypeNumber, EscapeCount, UnmappedFlipCount, ElementStats.Spawned, ElementStats.TypeCount, ElementStats.SkippedSpawners, DepthOnlyHidden, *LightingSummary,
 		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
 
 	return true;
