@@ -5,7 +5,7 @@
   "engine_merged_branches": [
     "modkit-core"
   ],
-  "game_version": "10.2.2",
+  "game_version": "10.3.1",
   "game_plugin": "Plugin/DBDModkitGame",
   "template": "../../Packaging/DBDMount-Template",
   "forbidden_files": [

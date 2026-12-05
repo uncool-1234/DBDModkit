@@ -1,7 +1,7 @@
 {
   "format": 1,
   "id": "dbd",
-  "description": "Dead by Daylight 10.2.2 (UE 5.7). All game specifics live in this directory.",
+  "description": "Dead by Daylight 10.3.1 (UE 5.7). All game specifics live in this directory.",
   "aliases": "schema/aliases.json",
   "overrides": "schema/overrides.json",
   "skip": "load/skip.json",
