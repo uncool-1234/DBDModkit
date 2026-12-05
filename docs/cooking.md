@@ -35,10 +35,10 @@ Suzie lists the project packages a cook leaves out. Every `.uasset`/`.umap` unde
 - **outside the cook scope:** not a `.uasset` inside the default scope (`Modkit::GetDefaultCookDirectories`, the rule under [From the editor](#from-the-editor)), not under a "Directories to never cook" entry, and not reached through the asset registry's package dependencies (hard and soft) from the in-scope project packages. Maps count as outside the scope unless something references them; so does the content of a project plugin with its own `.uplugin`;
 - otherwise it cooks.
 
-- Editor: `Cook Content` and `Package Project` broadcast `Modkit::OnPrepareContent` right before they start UAT. When packages are left out, the list goes to the message log page **Asset Loader** and a modal dialog shows the counts; the cook starts when the dialog is closed. Without `-unattended` only.
+- Editor: `Cook Content` and `Package Project` broadcast `Modkit::OnPrepareContent` right before they start UAT. When packages are left out, the list goes to the message log page **Asset Loader** and a notification shows the number with the link "See message log for details", which opens that page; the cook starts at once. Without `-unattended` only.
 - Cook commandlet: at `UE::Cook::FDelegates::CookStarted` of a cook by the book, the check writes to the log. With `-MAP`, `-PACKAGE`, `-COOKDIR` or `-COOKALL` the scope is the request, so only the first two causes are reported.
 - Log: `Cook check: <n> project packages, <c> will cook, <b> at the path of a visible game package, <u> not under a mount point, <o> outside the cook scope and not referenced, <s> s.`, then one `Not cooked: ...` warning per package (at most 100 per cause).
-- `Suzie.AssetLoader.CookCheck [interactive]` runs the editor's check; `interactive` adds the message log and the dialog.
+- `Suzie.AssetLoader.CookCheck [interactive]` runs the editor's check; `interactive` adds the message log and the notification.
 
 ## Base game packages
 
