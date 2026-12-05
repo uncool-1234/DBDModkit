@@ -46,6 +46,7 @@ ChunkTableContainer=pakchunk4-Windows   ; container holding the game's chunk tab
 ChunkTableFile=../../../DeadByDaylight/Config/DefaultDBDChunking.ini   ; the table inside it (engine-relative)
 ChunkTableSection=/Script/EngineSettings.GeneralProjectChunkingSettings   ; section with +PakDefinitions=(..., PakId=<n>) and LeftoverPakId=
 ChunkContainerName=pakchunk{id}-Windows   ; base name of a game container; {id} is its chunk number
+ChunkRegistryContainer=pakchunk0-Windows   ; optional: container holding the premade asset registry ([AssetRegistry] PakPath); its chunk ids count as the game's own when the table alone would reject a container
 IoStoreDirectoryIndex=Xor:TocHeader:104:36;Aes
 PakIndex=Aes;Xor:FooterCustom
 PakFooterVariant=Guid16;Encrypted1;Magic4;Version4;IndexOffset8;IndexSize8;IndexHash20;Custom28;U32;CompressionNames5x32
