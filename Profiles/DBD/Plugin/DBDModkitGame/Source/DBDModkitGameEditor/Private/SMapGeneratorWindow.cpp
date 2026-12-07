@@ -28,7 +28,7 @@
 
 namespace
 {
-	const TCHAR* TileMapRootPackage = TEXT("/Game/ProceduralLevelGeneration/TiledMaps/Completed");
+	const TCHAR* TileMapPathMarker = TEXT("/ProceduralLevelGeneration/TiledMaps/");
 	const TCHAR* LowQualityLabel = TEXT("Low/Medium");
 	const TCHAR* HighQualityLabel = TEXT("High/Ultra");
 }
@@ -235,17 +235,21 @@ private:
 
 		FARFilter Filter;
 		Filter.ClassPaths.Add(UPaperTileMap::StaticClass()->GetClassPathName());
-		Filter.PackagePaths.Add(FName(TileMapRootPackage));
-		Filter.bRecursivePaths = true;
 		TArray<FAssetData> Assets;
 		AssetRegistry.GetAssets(Filter, Assets);
+		Assets.RemoveAll([](const FAssetData& Asset) { return !Asset.PackageName.ToString().Contains(TileMapPathMarker, ESearchCase::IgnoreCase); });
 		Assets.Sort([](const FAssetData& A, const FAssetData& B) { return A.GetObjectPathString() < B.GetObjectPathString(); });
 
 		AllEntries.Reset();
 		for (const FAssetData& Asset : Assets)
 		{
 			FEntryPtr Entry = MakeShared<FTileMapEntry>();
-			Entry->Folder = GetMapGeneratorTileMapFolder(Asset.PackageName.ToString());
+			const FString PackageName = Asset.PackageName.ToString();
+			Entry->Folder = GetMapGeneratorTileMapFolder(PackageName);
+			if (Entry->Folder.IsEmpty())
+			{
+				PackageName.RightChop(1).Split(TEXT("/"), &Entry->Folder, nullptr);
+			}
 			Entry->Name = Asset.AssetName.ToString();
 			Entry->Path = Asset.GetSoftObjectPath();
 			AllEntries.Add(Entry);
