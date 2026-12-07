@@ -294,7 +294,10 @@ function Done($stage) { Test-Path (Join-Path $StateDir "$stage.done") }
 if (-not (Done 'build')) {
   $ubt = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'UnrealBuildTool|AutomationTool' })
   if ($ubt.Count) { Fail "UnrealBuildTool/AutomationTool is running (pid $(($ubt | ForEach-Object ProcessId) -join ', ')); one build at a time" }
-  $need = 350GB
+  # An existing build copy is updated in place, so its size counts toward the total; the raw installed build, release
+  # folder and archive still need the floor.
+  $srcBytes = if (Test-Path $Src) { [int64](Get-ChildItem $Src -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum } else { 0 }
+  $need = [math]::Max(350GB - $srcBytes, $(if ($WithDebugInfo) { 300GB } else { 150GB }))
 } else { $need = 60GB }
 # The release tag names one commit in each repository: reuse a tag that is on all three HEADs, else a free name, created at the end.
 $onSuzie = @(GitOut $SuzieRoot tag --points-at HEAD)
