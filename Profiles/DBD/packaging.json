@@ -39,16 +39,16 @@
       {
         "name": "IoStore containers",
         "pattern": "Mounted IoStore container",
-        "count": 307
+        "count": 312
       },
       {
         "name": "pak files",
         "pattern": "Mounted Pak file",
-        "count": 307
+        "count": 312
       },
       {
         "name": "jmap read",
-        "pattern": "jmap .*: 63026 objects",
+        "pattern": "jmap .*: 64473 objects",
         "count": 1
       },
       {
@@ -57,8 +57,8 @@
         "count": 1
       },
       {
-        "name": "verify gate (ok >= 10000 of 10163)",
-        "pattern": "VERIFY RESULT: types=10163 ok=10[0-9]{3} ",
+        "name": "verify gate (ok >= 10000 of 10348)",
+        "pattern": "VERIFY RESULT: types=10348 ok=10[0-9]{3} ",
         "count": 1
       }
     ]
