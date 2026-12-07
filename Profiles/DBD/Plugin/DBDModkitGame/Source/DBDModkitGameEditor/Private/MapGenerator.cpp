@@ -12,6 +12,7 @@
 #include "Components/SceneComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/DataTable.h"
+#include "Engine/Engine.h"
 #include "Engine/LevelStreamingAlwaysLoaded.h"
 #include "Engine/World.h"
 #include "FileHelpers.h"
@@ -31,7 +32,11 @@ namespace
 	constexpr float CellWorldSize = 1600.f;
 
 	const TCHAR* TileMapFolderMarker = TEXT("/TiledMaps/Completed/");
+	const TCHAR* RealmTileMapMarker = TEXT("/ProceduralLevelGeneration/TiledMaps/");
 	const TCHAR* TileBlueprintRoot = TEXT("/Game/Blueprints/Tiles/");
+	const TCHAR* BaseDataPath = TEXT("/Game/Data");
+	const TCHAR* PluginTileFolder = TEXT("Blueprints/Tiles");
+	const TCHAR* AmbianceManagerActorClassPath = TEXT("/Script/GraphicsExtensions.GMAmbianceManagerActor");
 	const TCHAR* ThemeTableName = TEXT("LevelGen_ThemePropertiesDB");
 	const TCHAR* LightTableName = TEXT("LevelGen_LightDataDB");
 	const TCHAR* CommonTilePath = TEXT("00-Common");
@@ -297,8 +302,8 @@ namespace
 		return true;
 	}
 
-	// Asset data of every asset with the given name under the package path, base-game copies before DLC copies, then by package path.
-	TArray<FAssetData> FindAssetsByName(const UClass* Class, const TCHAR* PackagePath, const TCHAR* AssetName)
+	// Asset data of every asset of the class with the given name in any mounted root (the game and its plugins each carry their own copy of a table), the base game's copy first, then by package path.
+	TArray<FAssetData> FindAssetsByName(const UClass* Class, const TCHAR* AssetName)
 	{
 		FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
 		IAssetRegistry& AssetRegistry = AssetRegistryModule.Get();
@@ -306,13 +311,11 @@ namespace
 
 		FARFilter Filter;
 		Filter.ClassPaths.Add(Class->GetClassPathName());
-		Filter.PackagePaths.Add(FName(PackagePath));
-		Filter.bRecursivePaths = true;
 		TArray<FAssetData> Assets;
 		AssetRegistry.GetAssets(Filter, Assets);
 		Assets.RemoveAll([AssetName](const FAssetData& Data) { return Data.AssetName != FName(AssetName); });
 
-		const FString BasePackage = FString(PackagePath) + TEXT("/") + AssetName;
+		const FString BasePackage = FString(BaseDataPath) + TEXT("/") + AssetName;
 		Assets.Sort([&BasePackage](const FAssetData& A, const FAssetData& B)
 		{
 			const bool bABase = A.PackageName.ToString() == BasePackage;
@@ -332,9 +335,37 @@ namespace
 		TArray<FString> TileFolders;
 	};
 
-	bool FindTheme(const FString& MapFolder, FThemeInfo& OutTheme, FString& OutError)
+	// Value of the theme table's MapPath column that selects a tilemap: its folder under TiledMaps/Completed, or the mount root of a plugin ("/Root/") for a tilemap directly in the plugin's own TiledMaps folder. Empty for any other path.
+	FString GetThemeMapPath(const FString& PackageName)
 	{
-		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), TEXT("/Game/Data"), ThemeTableName))
+		const int32 CompletedPos = PackageName.Find(TileMapFolderMarker, ESearchCase::IgnoreCase);
+		if (CompletedPos != INDEX_NONE)
+		{
+			FString Folder;
+			PackageName.Mid(CompletedPos + FCString::Strlen(TileMapFolderMarker)).Split(TEXT("/"), &Folder, nullptr);
+			return Folder;
+		}
+		const int32 MarkerPos = PackageName.Find(RealmTileMapMarker, ESearchCase::IgnoreCase);
+		if (MarkerPos <= 1 || PackageName.Mid(MarkerPos + FCString::Strlen(RealmTileMapMarker)).Contains(TEXT("/")))
+		{
+			return FString();
+		}
+		return PackageName.Left(MarkerPos + 1);
+	}
+
+	// A TilePath that starts with "/" names a plugin mount root; otherwise it is a folder under the game's tile Blueprints.
+	FString GetThemeTileFolder(const FString& TilePath)
+	{
+		if (!TilePath.StartsWith(TEXT("/")))
+		{
+			return TilePath;
+		}
+		return (TilePath.EndsWith(TEXT("/")) ? TilePath : TilePath + TEXT("/")) + PluginTileFolder;
+	}
+
+	bool FindTheme(const FString& MapPathKey, FThemeInfo& OutTheme, FString& OutError)
+	{
+		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), ThemeTableName))
 		{
 			const UDataTable* Table = Cast<UDataTable>(TableAsset.GetAsset());
 			if (!Table || !Table->GetRowStruct())
@@ -345,7 +376,7 @@ namespace
 			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
 			{
 				FString MapPath;
-				if (!ReadStringField(RowStruct, Row.Value, TEXT("MapPath"), MapPath) || MapPath != MapFolder)
+				if (!ReadStringField(RowStruct, Row.Value, TEXT("MapPath"), MapPath) || MapPath != MapPathKey)
 				{
 					continue;
 				}
@@ -358,16 +389,17 @@ namespace
 				OutTheme.TileFolders.Reset();
 				if (!TilePath.IsEmpty())
 				{
-					OutTheme.TileFolders.Add(TilePath);
+					OutTheme.TileFolders.Add(GetThemeTileFolder(TilePath));
 				}
-				if (!OutTheme.TileFolders.Contains(CommonTilePath))
+				if (!TilePath.StartsWith(TEXT("/")) && !OutTheme.TileFolders.Contains(CommonTilePath))
 				{
 					OutTheme.TileFolders.Add(CommonTilePath);
 				}
+				UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme row %s of %s (MapPath '%s', TilePath '%s')"), *Row.Key.ToString(), *TableAsset.PackageName.ToString(), *MapPathKey, *TilePath);
 				return true;
 			}
 		}
-		OutError = FString::Printf(TEXT("No %s row with MapPath '%s'"), ThemeTableName, *MapFolder);
+		OutError = FString::Printf(TEXT("No %s row with MapPath '%s'"), ThemeTableName, *MapPathKey);
 		return false;
 	}
 
@@ -476,7 +508,7 @@ namespace
 		Filter.bRecursivePaths = true;
 		for (const FString& Folder : TileFolders)
 		{
-			Filter.PackagePaths.Add(FName(*(FString(TileBlueprintRoot) + Folder)));
+			Filter.PackagePaths.Add(FName(*(Folder.StartsWith(TEXT("/")) ? Folder : FString(TileBlueprintRoot) + Folder)));
 		}
 		TArray<FAssetData> Assets;
 		AssetRegistry.GetAssets(Filter, Assets);
@@ -1096,10 +1128,17 @@ namespace
 		return Result;
 	}
 
-	bool FindLightClass(const FString& ThemeName, bool bLowLighting, UClass*& OutClass)
+	struct FLightSetup
+	{
+		UClass* Class = nullptr;
+		UObject* Ambiance = nullptr;
+	};
+
+	// The theme's row of the light table: a light actor class and/or an ambiance data asset.
+	bool FindLightSetup(const FString& ThemeName, bool bLowLighting, FLightSetup& OutSetup)
 	{
 		const TCHAR* DetailsField = bLowLighting ? TEXT("LightingDetailsLowMedium") : TEXT("LightingDetailsHighUltra");
-		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), TEXT("/Game/Data"), LightTableName))
+		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), LightTableName))
 		{
 			const UDataTable* Table = Cast<UDataTable>(TableAsset.GetAsset());
 			if (!Table || !Table->GetRowStruct())
@@ -1118,22 +1157,81 @@ namespace
 				return false;
 			}
 			const uint8* Details = DetailsProp->ContainerPtrToValuePtr<uint8>(*RowPtr);
-			const FProperty* BlueprintProp = DetailsProp->Struct->FindPropertyByName(TEXT("LightBlueprint"));
-			const FSoftObjectProperty* SoftProp = CastField<FSoftObjectProperty>(BlueprintProp);
-			if (!SoftProp)
+			auto LoadSoftReference = [&](const TCHAR* Name) -> UObject*
 			{
-				return false;
-			}
-			const FSoftObjectPtr* Ptr = static_cast<const FSoftObjectPtr*>(SoftProp->ContainerPtrToValuePtr<void>(Details));
-			const FSoftObjectPath Path = Ptr->ToSoftObjectPath();
-			if (Path.IsNull())
-			{
-				return false;
-			}
-			OutClass = Cast<UClass>(Path.TryLoad());
-			return OutClass != nullptr;
+				const FSoftObjectProperty* SoftProp = CastField<FSoftObjectProperty>(DetailsProp->Struct->FindPropertyByName(FName(Name)));
+				if (!SoftProp)
+				{
+					return nullptr;
+				}
+				const FSoftObjectPath Path = static_cast<const FSoftObjectPtr*>(SoftProp->ContainerPtrToValuePtr<void>(Details))->ToSoftObjectPath();
+				return Path.IsNull() ? nullptr : Path.TryLoad();
+			};
+			OutSetup.Class = Cast<UClass>(LoadSoftReference(TEXT("LightBlueprint")));
+			OutSetup.Ambiance = LoadSoftReference(TEXT("LightAmbiance"));
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: light row %s of %s (%s): blueprint=%s ambiance=%s"), *ThemeName, *TableAsset.PackageName.ToString(), DetailsField,
+				OutSetup.Class ? *OutSetup.Class->GetName() : TEXT("none"), OutSetup.Ambiance ? *OutSetup.Ambiance->GetName() : TEXT("none"));
+			return OutSetup.Class || OutSetup.Ambiance;
 		}
 		return false;
+	}
+
+	// Applies an ambiance data asset the way the game's ambiance manager does at its core: the manager actor owns one component per kind (post process, sky light, fog, ...) and takes the data asset's component of the same class. The world subsystem that drives transitions does not exist in the editor world, so the values are copied once. Returns the number of components copied.
+	int32 ApplyAmbiance(UWorld* World, UObject* Ambiance)
+	{
+		UClass* ActorClass = LoadObject<UClass>(nullptr, AmbianceManagerActorClassPath);
+		if (!ActorClass)
+		{
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: class %s is not loaded"), AmbianceManagerActorClassPath);
+			return 0;
+		}
+		AActor* Manager = World->SpawnActor<AActor>(ActorClass, FTransform::Identity);
+		if (!Manager)
+		{
+			return 0;
+		}
+		Manager->SetActorLabel(TEXT("Lighting"));
+		Manager->SetFolderPath(FName(LightingFolder));
+
+		int32 Copied = 0;
+		for (TFieldIterator<FObjectProperty> SourceProp(Ambiance->GetClass()); SourceProp; ++SourceProp)
+		{
+			if (!SourceProp->PropertyClass->IsChildOf(UActorComponent::StaticClass()))
+			{
+				continue;
+			}
+			UObject* Source = SourceProp->GetObjectPropertyValue_InContainer(Ambiance);
+			if (!Source)
+			{
+				continue;
+			}
+			UObject* Target = nullptr;
+			FString TargetName;
+			for (TFieldIterator<FObjectProperty> TargetProp(ActorClass); TargetProp; ++TargetProp)
+			{
+				if (TargetProp->PropertyClass == SourceProp->PropertyClass)
+				{
+					Target = TargetProp->GetObjectPropertyValue_InContainer(Manager);
+					TargetName = TargetProp->GetName();
+					break;
+				}
+			}
+			if (!Target)
+			{
+				UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: ambiance component %s (%s) has no counterpart on %s"), *SourceProp->GetName(), *SourceProp->PropertyClass->GetName(), *ActorClass->GetName());
+				continue;
+			}
+			UEngine::FCopyPropertiesForUnrelatedObjectsParams CopyParams;
+			CopyParams.bDoDelta = false;
+			UEngine::CopyPropertiesForUnrelatedObjects(Source, Target, CopyParams);
+			if (USceneComponent* Scene = Cast<USceneComponent>(Target))
+			{
+				Scene->MarkRenderStateDirty();
+			}
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: ambiance %s -> %s"), *SourceProp->GetName(), *TargetName);
+			++Copied;
+		}
+		return Copied;
 	}
 
 	struct FElementSpawner
@@ -1212,7 +1310,7 @@ namespace
 	// Count and distance fields of the tilemap's row in the ProceduralMaps table.
 	bool ReadMapRow(const FString& TileMapName, TMap<FString, double>& OutFields)
 	{
-		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), TEXT("/Game/Data"), MapsTableName))
+		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), MapsTableName))
 		{
 			const UDataTable* Table = Cast<UDataTable>(TableAsset.GetAsset());
 			if (!Table || !Table->GetRowStruct())
@@ -1698,10 +1796,10 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		return Fail(OutError, FString::Printf(TEXT("Tile map not found: %s"), *Settings.TileMap.ToString()));
 	}
 	const FString TileMapName = Settings.TileMap.GetAssetName();
-	const FString MapFolder = GetMapGeneratorTileMapFolder(Settings.TileMap.GetLongPackageName());
-	if (MapFolder.IsEmpty())
+	const FString MapPathKey = GetThemeMapPath(Settings.TileMap.GetLongPackageName());
+	if (MapPathKey.IsEmpty())
 	{
-		return Fail(OutError, FString::Printf(TEXT("Tile map is not under %s: %s"), TileMapFolderMarker, *Settings.TileMap.ToString()));
+		return Fail(OutError, FString::Printf(TEXT("Tile map is neither under %s nor directly in a plugin's %s folder: %s"), TileMapFolderMarker, RealmTileMapMarker, *Settings.TileMap.ToString()));
 	}
 	if (!FPackageName::IsValidLongPackageName(Settings.OutputPackage))
 	{
@@ -1709,7 +1807,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	FThemeInfo Theme;
-	if (!FindTheme(MapFolder, Theme, OutError))
+	if (!FindTheme(MapPathKey, Theme, OutError))
 	{
 		return Fail(OutError, OutError);
 	}
@@ -1919,22 +2017,29 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		ElementStats = PopulateElements(World, TileActors, TileMapName, Stream);
 	}
 
-	FString LightingSummary = TEXT("none");
-	UClass* LightClass = nullptr;
-	if (FindLightClass(Theme.Name, Settings.bLowLighting, LightClass) && LightClass->IsChildOf(AActor::StaticClass()))
+	TArray<FString> LightingParts;
+	FLightSetup Light;
+	if (FindLightSetup(Theme.Name, Settings.bLowLighting, Light))
 	{
-		AActor* Lighting = World->SpawnActor<AActor>(LightClass, FTransform::Identity);
-		if (Lighting)
+		if (Light.Class && Light.Class->IsChildOf(AActor::StaticClass()))
 		{
-			Lighting->SetActorLabel(TEXT("Lighting"));
-			Lighting->SetFolderPath(FName(LightingFolder));
-			LightingSummary = LightClass->GetName();
+			if (AActor* Lighting = World->SpawnActor<AActor>(Light.Class, FTransform::Identity))
+			{
+				Lighting->SetActorLabel(TEXT("Lighting"));
+				Lighting->SetFolderPath(FName(LightingFolder));
+				LightingParts.Add(Light.Class->GetName());
+			}
+		}
+		if (Light.Ambiance && ApplyAmbiance(World, Light.Ambiance) > 0)
+		{
+			LightingParts.Add(Light.Ambiance->GetName());
 		}
 	}
-	else
+	if (LightingParts.IsEmpty())
 	{
-		UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: no lighting blueprint for theme %s"), *Theme.Name);
+		UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: no lighting for theme %s"), *Theme.Name);
 	}
+	const FString LightingSummary = LightingParts.IsEmpty() ? FString(TEXT("none")) : FString::Join(LightingParts, TEXT("+"));
 
 	// Components that skip the main pass but still write depth hide the surface they overlap; the game does not show them.
 	int32 DepthOnlyHidden = 0;
