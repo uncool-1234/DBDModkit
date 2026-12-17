@@ -57,7 +57,7 @@ SkipCookedGlobalShaderCache=true
 AliasUniformBuffers=true
 TolerateMismatch=FMaterialShaderMapContent   ; repeat per type
 [AssetEditors]
-GenericEditorClass=/Script/Niagara.NiagaraSystem   ; repeat per class
+GenericEditorClass=/Script/Engine.Texture2D   ; repeat per class
 [ContentMounts]
 PluginScanRoot=../../../DeadByDaylight/Plugins
 GameContentDir=../../../DeadByDaylight/Content   ; engine-relative folder of the game's /Game content in its containers
@@ -68,7 +68,7 @@ PakPath=../../../DeadByDaylight/AssetRegistry.bin   ; repeatable
 
 The DBD profile's `[ShaderLayout] TolerateMismatch` entries are `FMaterialShaderMapContent`, `FMeshMaterialShaderMap`, `FGlobalShaderMapContent`, `FShaderMapContent` and `FNiagaraShaderMapContent`. The Niagara entry lets cooked Niagara GPU script shader maps load; whether GPU emitters render correctly is not verified.
 
-`[AssetEditors] GenericEditorClass=<class path>` (repeatable) lists classes whose cooked assets open in the generic property editor (read-only Details) instead of their own asset editor, including subclasses. Uncooked assets of those classes open their normal editor. Each opened cooked asset logs `Opening cooked asset '<path>' with the generic property editor (profile [AssetEditors]).` The DBD profile lists `/Script/Niagara.NiagaraSystem` and `/Script/Niagara.NiagaraEmitter`: cooked Niagara assets have no script graphs, so the Niagara editor cannot open them.
+`[AssetEditors] GenericEditorClass=<class path>` (repeatable) lists classes whose cooked assets open in the generic property editor (read-only Details) instead of their own asset editor, including subclasses. Uncooked assets of those classes open their normal editor. Each opened cooked asset logs `Opening cooked asset '<path>' with the generic property editor (profile [AssetEditors]).` The DBD profile lists no class: cooked Niagara systems and emitters open in the cooked Niagara viewer ([cooked-niagara.md](cooked-niagara.md)). The generic editor takes precedence over a class's own editor, so a class listed here does not reach its viewer.
 
 Cipher step vocabulary: `Aes`, `Xor:TocHeader:<offset>:<len>` (IoStore only, applied before `Aes`), `Xor:FooterCustom` (pak only). An unknown step makes the profile inactive with an error.
 
