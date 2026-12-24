@@ -1,4 +1,5 @@
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
 #include "Playtest/DbdPlaytestPlayerController.h"
@@ -48,12 +49,20 @@ namespace
 				DumpProperties(SparseStruct, SparseData, Out);
 			}
 		}
+		if (const UDataTable* Table = Cast<UDataTable>(Object); Table && Table->GetRowStruct())
+		{
+			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+			{
+				Out += FString::Printf(TEXT("== row %s\n"), *Row.Key.ToString());
+				DumpProperties(Table->GetRowStruct(), Row.Value, Out);
+			}
+		}
 		const bool bSaved = FFileHelper::SaveStringToFile(Out, *Args[1], FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 		UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest.DumpObject: %s -> %s (%s)"), *Args[0], *Args[1], bSaved ? TEXT("saved") : TEXT("not saved"));
 	}
 
 	FAutoConsoleCommand GDumpObjectCmd(
 		TEXT("Playtest.DumpObject"),
-		TEXT("Playtest.DumpObject <object path> <out file>: exports every property of an object; for a class also its default object and sparse class data"),
+		TEXT("Playtest.DumpObject <object path> <out file>: exports every property of an object; for a class also its default object and sparse class data, for a data table its rows"),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&DumpObject));
 }
