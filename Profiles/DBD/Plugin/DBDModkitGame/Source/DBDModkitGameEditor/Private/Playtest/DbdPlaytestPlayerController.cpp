@@ -2,9 +2,9 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
-#include "Engine/SkeletalMesh.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -19,13 +19,6 @@ namespace
 	constexpr float MouseScale = 0.5f;
 	constexpr float WalkMoveSpeed = 226.f;
 	constexpr float SprintMoveSpeed = 400.f;
-	const TCHAR* const PartComponentPrefix = TEXT("PlaytestPart_");
-	const TCHAR* const SurvivorPartMeshes[] =
-	{
-		TEXT("/S01/ArtAssets/Models/Heads/SKM_DF_Head00.SKM_DF_Head00"),
-		TEXT("/S01/ArtAssets/Models/Torsos/SKM_DF_Torso01.SKM_DF_Torso01"),
-		TEXT("/S01/ArtAssets/Models/Legs/SKM_DF_Leg01.SKM_DF_Leg01"),
-	};
 }
 
 void ADbdPlaytestPlayerController::BeginPlay()
@@ -62,41 +55,9 @@ void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
 
 	// The survivor's mesh has no visible geometry, so a tick option that depends on it being rendered would freeze the pose of the parts.
 	Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-	const int32 Parts = AttachSurvivorParts(Survivor);
-	UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest: %d/%d survivor parts attached"), Parts, UE_ARRAY_COUNT(SurvivorPartMeshes));
 
+	Cosmetics.Start(Survivor);
 	Animation.Start(Survivor);
-}
-
-int32 ADbdPlaytestPlayerController::AttachSurvivorParts(ACharacter* Survivor)
-{
-	TInlineComponentArray<USkeletalMeshComponent*> Existing(Survivor);
-	for (const USkeletalMeshComponent* Component : Existing)
-	{
-		if (Component->GetName().StartsWith(PartComponentPrefix))
-		{
-			return 0;
-		}
-	}
-
-	USkeletalMeshComponent* Leader = Survivor->GetMesh();
-	int32 Attached = 0;
-	for (const TCHAR* Path : SurvivorPartMeshes)
-	{
-		USkeletalMesh* PartMesh = LoadObject<USkeletalMesh>(nullptr, Path);
-		if (!PartMesh)
-		{
-			UE_LOG(LogDbdPlaytest, Warning, TEXT("Playtest: survivor part %s not found"), Path);
-			continue;
-		}
-		USkeletalMeshComponent* Part = NewObject<USkeletalMeshComponent>(Survivor, FName(FString(PartComponentPrefix) + PartMesh->GetName()));
-		Part->SetSkeletalMeshAsset(PartMesh);
-		Part->SetupAttachment(Leader);
-		Part->RegisterComponent();
-		Part->SetLeaderPoseComponent(Leader);
-		++Attached;
-	}
-	return Attached;
 }
 
 void ADbdPlaytestPlayerController::UpdateRotation(float DeltaTime)
@@ -120,14 +81,17 @@ void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 	}
 
 	ApplyInput(Survivor);
+	ApplyCosmeticKeys(Survivor);
 
 	Animation.Tick(Survivor);
+	Cosmetics.Tick(Survivor);
 
 	const UWorld* World = GetWorld();
 	if (World && World->GetTimeSeconds() >= NextDiagnosticsTime)
 	{
 		NextDiagnosticsTime = World->GetTimeSeconds() + 1.0;
 		Animation.LogDiagnostics(Survivor);
+		Cosmetics.LogDiagnostics(Survivor);
 		const ULocalPlayer* LocalPlayer = GetLocalPlayer();
 		const FViewport* Viewport = LocalPlayer && LocalPlayer->ViewportClient ? LocalPlayer->ViewportClient->Viewport : nullptr;
 		UE_LOG(LogDbdPlaytest, Verbose, TEXT("Playtest: mouse capture=%d focus=%d controlRotation=%s"),
@@ -164,4 +128,47 @@ void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
 			Survivor->Crouch();
 		}
 	}
+}
+
+void ADbdPlaytestPlayerController::ApplyCosmeticKeys(ACharacter* Survivor)
+{
+	FString Worn;
+	const FKey PartKeys[FDbdPlaytestCosmetics::PartCount] = { EKeys::One, EKeys::Two, EKeys::Three };
+	for (int32 Part = 0; Part < FDbdPlaytestCosmetics::PartCount; ++Part)
+	{
+		if (WasInputKeyJustPressed(PartKeys[Part]))
+		{
+			Worn = Cosmetics.StepItem(Survivor, Part, 1);
+		}
+	}
+	if (WasInputKeyJustPressed(EKeys::Four))
+	{
+		Worn = Cosmetics.StepOutfit(Survivor, -1);
+	}
+	if (WasInputKeyJustPressed(EKeys::Five))
+	{
+		Worn = Cosmetics.StepOutfit(Survivor, 1);
+	}
+	if (!Worn.IsEmpty())
+	{
+		constexpr uint64 MessageKey = 0x504C4159;
+		GEngine->AddOnScreenDebugMessage(MessageKey, 3.f, FColor::White, Worn);
+	}
+}
+
+bool ADbdPlaytestPlayerController::PlaytestOutfit(FName OutfitId)
+{
+	ACharacter* Survivor = Cast<ACharacter>(GetPawn());
+	return Survivor && Cosmetics.WearOutfit(Survivor, OutfitId);
+}
+
+bool ADbdPlaytestPlayerController::PlaytestItem(FName ItemId)
+{
+	ACharacter* Survivor = Cast<ACharacter>(GetPawn());
+	return Survivor && Cosmetics.WearItem(Survivor, ItemId);
+}
+
+void ADbdPlaytestPlayerController::PlaytestCosmetics()
+{
+	Cosmetics.LogList();
 }
