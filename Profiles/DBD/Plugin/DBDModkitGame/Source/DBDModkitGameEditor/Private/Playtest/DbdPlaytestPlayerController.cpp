@@ -1,23 +1,22 @@
 #include "Playtest/DbdPlaytestPlayerController.h"
 
-#include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
 #include "Math/RotationMatrix.h"
-#include "UObject/UnrealType.h"
+#include "UnrealClient.h"
 
 DEFINE_LOG_CATEGORY(LogDbdPlaytest);
 
 namespace
 {
 	constexpr float MouseScale = 0.5f;
-	constexpr float IdleSpeedThreshold = 10.f;
-	constexpr int32 AnimVariableCount = 7;
 	const TCHAR* const PartComponentPrefix = TEXT("PlaytestPart_");
 	const TCHAR* const SurvivorPartMeshes[] =
 	{
@@ -25,54 +24,15 @@ namespace
 		TEXT("/S01/ArtAssets/Models/Torsos/SKM_DF_Torso01.SKM_DF_Torso01"),
 		TEXT("/S01/ArtAssets/Models/Legs/SKM_DF_Leg01.SKM_DF_Leg01"),
 	};
+}
 
-	bool IsNumericProperty(const FProperty* Property)
-	{
-		return Property && (CastField<FFloatProperty>(Property) || CastField<FDoubleProperty>(Property));
-	}
+void ADbdPlaytestPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
 
-	bool IsBoolProperty(const FProperty* Property)
-	{
-		return Property && CastField<FBoolProperty>(Property);
-	}
-
-	bool IsObjectProperty(const FProperty* Property)
-	{
-		return Property && CastField<FObjectPropertyBase>(Property);
-	}
-
-	void SetNumericProperty(FProperty* Property, UObject* Container, double Value)
-	{
-		if (FFloatProperty* FloatProperty = CastField<FFloatProperty>(Property))
-		{
-			FloatProperty->SetPropertyValue_InContainer(Container, static_cast<float>(Value));
-		}
-		else if (FDoubleProperty* DoubleProperty = CastField<FDoubleProperty>(Property))
-		{
-			DoubleProperty->SetPropertyValue_InContainer(Container, Value);
-		}
-	}
-
-	double GetNumericProperty(FProperty* Property, UObject* Container)
-	{
-		if (FFloatProperty* FloatProperty = CastField<FFloatProperty>(Property))
-		{
-			return *FloatProperty->ContainerPtrToValuePtr<float>(Container);
-		}
-		if (FDoubleProperty* DoubleProperty = CastField<FDoubleProperty>(Property))
-		{
-			return *DoubleProperty->ContainerPtrToValuePtr<double>(Container);
-		}
-		return 0.0;
-	}
-
-	void SetBoolProperty(FProperty* Property, UObject* Container, bool bValue)
-	{
-		if (FBoolProperty* BoolProperty = CastField<FBoolProperty>(Property))
-		{
-			BoolProperty->SetPropertyValue_InContainer(Container, bValue);
-		}
-	}
+	// The editor viewport captures the mouse by itself only after a click into it; this input mode requests the capture and the focus at the start.
+	SetInputMode(FInputModeGameOnly());
+	SetShowMouseCursor(false);
 }
 
 void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
@@ -103,12 +63,7 @@ void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
 	const int32 Parts = AttachSurvivorParts(Survivor);
 	UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest: %d/%d survivor parts attached"), Parts, UE_ARRAY_COUNT(SurvivorPartMeshes));
 
-	ResolvedAnimClass.Reset();
-	bWarnedNoAnimInstance = false;
-	if (UAnimInstance* AnimInstance = Mesh->GetAnimInstance())
-	{
-		ResolveAnimProperties(Survivor, AnimInstance);
-	}
+	Animation.Start(Survivor);
 }
 
 int32 ADbdPlaytestPlayerController::AttachSurvivorParts(ACharacter* Survivor)
@@ -164,74 +119,18 @@ void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 
 	ApplyInput(Survivor);
 
-	USkeletalMeshComponent* Mesh = Survivor->GetMesh();
-	UAnimInstance* AnimInstance = Mesh ? Mesh->GetAnimInstance() : nullptr;
-	if (!AnimInstance)
+	Animation.Tick(Survivor);
+
+	const UWorld* World = GetWorld();
+	if (World && World->GetTimeSeconds() >= NextDiagnosticsTime)
 	{
-		if (!bWarnedNoAnimInstance)
-		{
-			bWarnedNoAnimInstance = true;
-			UE_LOG(LogDbdPlaytest, Warning, TEXT("Playtest: %s mesh has no anim instance, animation variables are not written"), *GetNameSafe(Survivor));
-		}
-		return;
+		NextDiagnosticsTime = World->GetTimeSeconds() + 1.0;
+		Animation.LogDiagnostics(Survivor);
+		const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+		const FViewport* Viewport = LocalPlayer && LocalPlayer->ViewportClient ? LocalPlayer->ViewportClient->Viewport : nullptr;
+		UE_LOG(LogDbdPlaytest, Verbose, TEXT("Playtest: mouse capture=%d focus=%d controlRotation=%s"),
+			Viewport && Viewport->HasMouseCapture(), Viewport && Viewport->HasFocus(), *GetControlRotation().ToCompactString());
 	}
-
-	if (ResolvedAnimClass.Get() != AnimInstance->GetClass())
-	{
-		ResolveAnimProperties(Survivor, AnimInstance);
-	}
-
-	FeedAnimProperties(Survivor, AnimInstance);
-	LogDiagnostics(Survivor, AnimInstance);
-}
-
-void ADbdPlaytestPlayerController::ResolveAnimProperties(ACharacter* Survivor, UAnimInstance* AnimInstance)
-{
-	UClass* AnimClass = AnimInstance->GetClass();
-	ResolvedAnimClass = AnimClass;
-
-	TArray<FString> Missing;
-	int32 Found = 0;
-	auto Resolve = [&](FProperty*& Property, const TCHAR* Name)
-	{
-		Property = FindFProperty<FProperty>(AnimClass, Name);
-		if (Property)
-		{
-			++Found;
-		}
-		else
-		{
-			Missing.Add(Name);
-		}
-	};
-	Resolve(MaxSpeedProperty, TEXT("MaxSpeed"));
-	Resolve(IsCrouchedProperty, TEXT("isCrouched"));
-	Resolve(InAirProperty, TEXT("InAir"));
-	Resolve(IdleProperty, TEXT("Idle"));
-	Resolve(OwningSurvivorProperty, TEXT("_owningSurvivor"));
-	Resolve(OwningPlayerProperty, TEXT("_owningPlayer"));
-	Resolve(WalkAnimSpeedProperty, TEXT("_walkAnimSpeed"));
-
-	auto CheckType = [](FProperty*& Property, bool bExpected, const TCHAR* Name)
-	{
-		if (Property && !bExpected)
-		{
-			UE_LOG(LogDbdPlaytest, Warning, TEXT("Playtest: %s has an unexpected type, not written"), Name);
-			Property = nullptr;
-		}
-	};
-	CheckType(MaxSpeedProperty, IsNumericProperty(MaxSpeedProperty), TEXT("MaxSpeed"));
-	CheckType(IsCrouchedProperty, IsBoolProperty(IsCrouchedProperty), TEXT("isCrouched"));
-	CheckType(InAirProperty, IsBoolProperty(InAirProperty), TEXT("InAir"));
-	CheckType(IdleProperty, IsBoolProperty(IdleProperty), TEXT("Idle"));
-	CheckType(OwningSurvivorProperty, IsObjectProperty(OwningSurvivorProperty), TEXT("_owningSurvivor"));
-	CheckType(OwningPlayerProperty, IsObjectProperty(OwningPlayerProperty), TEXT("_owningPlayer"));
-	CheckType(WalkAnimSpeedProperty, IsNumericProperty(WalkAnimSpeedProperty), TEXT("_walkAnimSpeed"));
-
-	const USkeletalMeshComponent* Mesh = Survivor->GetMesh();
-	UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest: possessed %s mesh=%s anim=%s vars=%d/%d missing=%s"),
-		*GetNameSafe(Survivor->GetClass()), Mesh ? *GetPathNameSafe(Mesh->GetSkeletalMeshAsset()) : TEXT("none"),
-		*GetPathNameSafe(AnimClass), Found, AnimVariableCount, Missing.IsEmpty() ? TEXT("none") : *FString::Join(Missing, TEXT(",")));
 }
 
 void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
@@ -260,47 +159,4 @@ void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
 			Survivor->Crouch();
 		}
 	}
-}
-
-void ADbdPlaytestPlayerController::FeedAnimProperties(ACharacter* Survivor, UAnimInstance* AnimInstance)
-{
-	UCharacterMovementComponent* Movement = Survivor->GetCharacterMovement();
-	SetNumericProperty(MaxSpeedProperty, AnimInstance, Movement->GetMaxSpeed());
-	SetBoolProperty(IsCrouchedProperty, AnimInstance, Survivor->bIsCrouched);
-	SetBoolProperty(InAirProperty, AnimInstance, Movement->IsFalling());
-	SetBoolProperty(IdleProperty, AnimInstance, Survivor->GetVelocity().Size2D() < IdleSpeedThreshold);
-
-	if (FObjectPropertyBase* SurvivorProperty = CastField<FObjectPropertyBase>(OwningSurvivorProperty))
-	{
-		if (Survivor->IsA(SurvivorProperty->PropertyClass))
-		{
-			SurvivorProperty->SetObjectPropertyValue_InContainer(AnimInstance, Survivor);
-		}
-	}
-	if (FObjectPropertyBase* PlayerProperty = CastField<FObjectPropertyBase>(OwningPlayerProperty))
-	{
-		if (Survivor->IsA(PlayerProperty->PropertyClass))
-		{
-			PlayerProperty->SetObjectPropertyValue_InContainer(AnimInstance, Survivor);
-		}
-	}
-}
-
-void ADbdPlaytestPlayerController::LogDiagnostics(ACharacter* Survivor, UAnimInstance* AnimInstance)
-{
-	UWorld* World = GetWorld();
-	if (!World || World->GetTimeSeconds() < NextDiagnosticsTime)
-	{
-		return;
-	}
-	NextDiagnosticsTime = World->GetTimeSeconds() + 1.0;
-
-	UCharacterMovementComponent* Movement = Survivor->GetCharacterMovement();
-	const float Speed2D = Survivor->GetVelocity().Size2D();
-	const FString WalkAnimSpeed = WalkAnimSpeedProperty ? FString::SanitizeFloat(GetNumericProperty(WalkAnimSpeedProperty, AnimInstance)) : TEXT("n/a");
-	const FString Mode = StaticEnum<EMovementMode>()->GetNameStringByValue(static_cast<int64>(Movement->MovementMode));
-	UE_LOG(LogDbdPlaytest, Verbose, TEXT("Playtest: speed2D=%.1f MaxSpeed=%.1f Idle=%s InAir=%s isCrouched=%s walkAnimSpeed=%s mode=%s"),
-		Speed2D, Movement->GetMaxSpeed(), Speed2D < IdleSpeedThreshold ? TEXT("true") : TEXT("false"),
-		Movement->IsFalling() ? TEXT("true") : TEXT("false"), Survivor->bIsCrouched ? TEXT("true") : TEXT("false"),
-		*WalkAnimSpeed, *Mode);
 }
