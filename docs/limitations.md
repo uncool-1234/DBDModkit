@@ -71,7 +71,8 @@ Present state of gaps; nothing here is a plan.
 ## Map Generator
 
 - The layout follows CUE4Parse's DBD layout code, which is reverse engineered. CUE4Parse states that its list of random streams is guessed and that its generator selection is not the game's. Agreement with CUE4Parse does not show agreement with the game: a seed is not known to give the game's layout, and no pass is confirmed against a real match. Tile cells without an exact match use relaxed matching (`relaxed=`).
-- The passes are compared with CUE4Parse outside the editor, on class data read by CUE4Parse. The reading of the same data from loaded Blueprints, the bytecode parser and the spawning are not covered by that comparison.
+- The passes are compared with CUE4Parse outside the editor, on class data read by CUE4Parse. They agree on the same tile catalogue except where the generator uses a spawner's elements and CUE4Parse its preview class, and for the distances below. The reading of the same data from loaded Blueprints, the bytecode parser and the spawning are not covered by that comparison.
+- CUE4Parse's tile catalogue of a theme includes the tile Blueprints of game mode plugins (the `_Calm` tiles of the Calamari mode) and places some of them on regular maps. The generator's catalogue holds only the theme's own folder and `00-Common`, so such a map differs from CUE4Parse's.
 - Distances are compared in double precision, CUE4Parse uses single precision: a spawner exactly one tile away from a chosen one can be weighted differently.
 - `LevelGenerator` has a `TileWeightRateOfDecay` next to the decay of the quadrant pieces. Neither CUE4Parse nor the generator applies it to tiles.
 - The grid origin (centred on the world origin) and the mirroring of tilemap Y against world Y are not derived from game data. The yaw mapping of path tiles is verified only by the fence connections of `Jnk_Garage`; the fences of `Ind_Foundry` have no fence geometry to measure.

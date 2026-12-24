@@ -70,7 +70,7 @@ A pass draws from `MakeProceduralStream(Seed, <index>)`. The indices are CUE4Par
 7. Edge objects: all active spawners in random order, highest tier first, each only when its collision overlaps nothing outside its own tile.
 8. Generator rules: a tile that reacts to a generator at a tagged point spawns the matching wall, or loses the door of a point without one.
 9. Other element types (living world objects, tile lights, and types the reference has no pass for): a random count within the type's range in the game data, else every spawner that is active by default. This pass is the generator's own.
-10. Content: every active generic spawner in the placed Blueprints, at any depth, spawns one of its elements by weight. A spawner's `Visualization` is an editor preview (often a `BP_Editor_*` stand-in) and is not used. Elements under a `SpecialEvents` folder are left out.
+10. Content: every active generic spawner in the placed Blueprints, at any depth, spawns one of its elements by weight. A spawner's `Visualization` is an editor preview (often a `BP_Editor_*` stand-in) and is not used in any pass, so a spawner without elements spawns nothing. CUE4Parse draws the preview class first. Elements under a `SpecialEvents` folder are left out.
 
 - Generators use `GeneratorNoPole` at points whose preview is a generator without pole, else `GeneratorStandard`.
 - Exit gates are content of the escape tiles; elements that are escape Blueprints under `Interactable/Escape` get the category `ExitGate`.
