@@ -70,15 +70,18 @@ Present state of gaps; nothing here is a plan.
 
 ## Map Generator
 
-- Tile selection follows CUE4Parse's DBD layout code, which is reverse engineered: its random stream indices are not confirmed against the game, so a seed is not known to give the game's layout. Its output matches CUE4Parse's for `Jnk_Garage`, `Hos_Treatment` and `Ukr_Saloon`, except escape door cells where CUE4Parse reads an escape tile's `MinimumSpacing` as 0. Cells without an exact match use relaxed matching (`relaxed=`).
+- The layout follows CUE4Parse's DBD layout code, which is reverse engineered. CUE4Parse states that its list of random streams is guessed and that its generator selection is not the game's. Agreement with CUE4Parse does not show agreement with the game: a seed is not known to give the game's layout, and no pass is confirmed against a real match. Tile cells without an exact match use relaxed matching (`relaxed=`).
+- The passes are compared with CUE4Parse outside the editor, on class data read by CUE4Parse. The reading of the same data from loaded Blueprints, the bytecode parser and the spawning are not covered by that comparison.
+- Distances are compared in double precision, CUE4Parse uses single precision: a spawner exactly one tile away from a chosen one can be weighted differently.
+- `LevelGenerator` has a `TileWeightRateOfDecay` next to the decay of the quadrant pieces. Neither CUE4Parse nor the generator applies it to tiles.
 - The grid origin (centred on the world origin) and the mirroring of tilemap Y against world Y are not derived from game data. The yaw mapping of path tiles is verified only by the fence connections of `Jnk_Garage`; the fences of `Ind_Foundry` have no fence geometry to measure.
-- The counts of generators (7), chests (3), the hatch (1) and exit gates (2) are fixed values. `GameTypeModifierDefaults` holds generator, hatch and escape door counts; only the escape door count is read, by the tile layout. Generators use the `GeneratorStandard` class at the tile spawn points of type `InteractableObject`.
+- The generator count is 7 when `GameTypeModifierDefaults` leaves it to the match rules. The choice between `GeneratorStandard` and `GeneratorNoPole` is taken from the name of the spawn point's preview class.
 - The ambiance asset of a theme (for example the Liminal realm) is copied once onto the `GMAmbianceManagerActor`. The game's ambiance manager is a world subsystem that does not exist in the editor world, so transitions, the weather and FX parameters of the asset and the manager's own blending are not applied.
 - A theme `TilePath` that starts with `/` is read as `<TilePath>Blueprints/Tiles`; the game's own rule is in its code and is not in the data. The map-specific components of `LevelGen_MapSpecificComponentsDB` are not spawned.
 - Tilemaps in sub-folders of a plugin's `TiledMaps` folder (the Calamari game mode's) are listed but cannot be generated: the theme key is only a `Completed` folder or a plugin mount root.
-- Exit gates spawn only from escape tiles, so a map whose tile layout places none has none.
-- Inter-tile quad pieces are not placed. The tiles tag their corner spawners with the quad category (`QCT_*`), but the choice of piece type and the vertices that get a piece are not derivable from the data.
-- Survivor, killer and item spawn points, events and the theme's `ThemeSpawner`/substitution elements are not placed.
+- Exit gates are content of escape tiles, so a map whose tile layout places none has none.
+- Quadrant pieces appear only where the paths of the tilemap enclose a shape and the tile at its corner has a quadrant spawner with a category. Indoor maps such as `Hos_Treatment` have them; on the outdoor maps the only shapes are corners of the fence, whose tiles have no such spawner.
+- Survivor, killer and item spawn points and event content are not placed. Cage spawners that are active by default spawn the cage of the Calamari game mode.
 - The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor. A survivor play-test prototype is kept on an unmerged branch ([survivor-playtest.md](survivor-playtest.md)).
 - The `Paradise` sublevel is added unchanged below the map plane; it is the post-game scene and is not a surround.
 
