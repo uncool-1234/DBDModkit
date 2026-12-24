@@ -79,8 +79,16 @@ Present state of gaps; nothing here is a plan.
 - Exit gates spawn only from escape tiles, so a map whose tile layout places none has none.
 - Inter-tile quad pieces are not placed. The tiles tag their corner spawners with the quad category (`QCT_*`), but the choice of piece type and the vertices that get a piece are not derivable from the data.
 - Survivor, killer and item spawn points, events and the theme's `ThemeSpawner`/substitution elements are not placed.
-- The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor. A survivor play-test prototype is kept on an unmerged branch ([survivor-playtest.md](survivor-playtest.md)).
+- The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor. The survivor play test ([survivor-playtest.md](survivor-playtest.md)) runs its own movement and animation code.
 - The `Paradise` sublevel is added unchanged below the map plane; it is the post-game scene and is not a surround.
+
+## Survivor play test
+
+- One survivor (Dwight). No interactions, injured, crawling, carried or dead states, no look-at of the head.
+- Movement and camera are not the game's: speeds are constants, and the camera is the survivor Blueprint's spring arm on the control rotation.
+- `bHardLinkChain`, a property of the game's `AnimNode_AnimDynamics`, has no effect; chains of accessories that use it can move differently than in the game.
+- The crowns of the heads `DF_Head01_4A` and `DF_Head01_5A` float tilted behind the head, and the tip of the hat of `DF_outfit_013` hangs back; neither is compared with the game.
+- Foot sliding is measured for walking only.
 
 ## Packaging and tooling
 
