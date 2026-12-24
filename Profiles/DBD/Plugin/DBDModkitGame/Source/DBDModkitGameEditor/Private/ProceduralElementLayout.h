@@ -1,0 +1,275 @@
+// Partly derived from CUE4Parse (Apache License, Version 2.0): see THIRD_PARTY_NOTICES.md in the plugin folder.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "ProceduralTileLayout.h"
+
+// Layout passes that follow the tile layout: border sides, tile variations, quadrant pieces, basement, randomizers, gameplay elements, edge objects
+// and the content of the remaining spawners. Works on plain data read from the tilemap and from class templates; spawns nothing.
+namespace ProceduralLayout
+{
+	// EGameplayElementType of the game. The value is part of the random stream index of an element type.
+	enum class EElement : uint8
+	{
+		Generic,
+		MeatLocker_Small,
+		TileLights,
+		MeatLocker_Big,
+		Searchable,
+		EdgeObjects,
+		LivingWorldObjects,
+		Hatch,
+		Bookshelves,
+		Totems,
+		QuadrantSpawn,
+		EdgeObjectsBlocker,
+		BreakableWalls,
+		Escape,
+		ThemeSpawner,
+		Basement_Attachments,
+		SteamPipe,
+		SteamPipeButton,
+		EventSpawner,
+		BasementSeance,
+		RealmSpawner,
+		Cage,
+		VoidSpawner,
+		Count
+	};
+
+	const TCHAR* GetElementName(EElement Type);
+
+	// EDBDDirection of the game.
+	enum class EDirection : uint8 { Up, Down, Left, Right, UpLeft, UpRight, DownLeft, DownRight };
+
+	// EQuadrantSpawnType of the game.
+	enum class EQuadrantShape : uint8 { LShape, Square, RectX, RectY, Rect, None };
+
+	// Random stream indices of CUE4Parse's EProceduralRandomStream.
+	enum class ERandomStream : int32
+	{
+		Default = 0,
+		QuadrantSelection = 7,
+		ChestCount = 11,
+		HatchSelection = 15,
+		BasementSelection = 16,
+		ActorSelection = 20,
+		GameplayPopulation = 21, // plus the element type
+		EdgeObjects = 59
+	};
+
+	struct FWeightedClass
+	{
+		FString ClassPath; // empty when the entry names no class
+		float Weight = 1.f;
+	};
+
+	enum class EComponentKind : uint8 { Spawner, SpawnPoint, Randomizer, VariationSpawner, ChildActor, StaticMesh };
+
+	struct FTemplateComponent
+	{
+		FString Variable;
+		EComponentKind Kind = EComponentKind::Spawner;
+		FTransform Transform; // relative to the actor
+		TArray<FString> Tags;
+
+		// Spawner; the weight, tier and influence fields are shared with SpawnPoint.
+		EElement Type = EElement::Generic;
+		bool bActivatedByDefault = true;
+		double Weight = 1.0;
+		int32 SpawnCountMax = 1;
+		int32 PriorityTier = 1;
+		float Cost = 1.f;
+		bool bInfluenceable = true;
+		bool bInfluencer = true;
+		TArray<FWeightedClass> Activated;
+		TArray<FWeightedClass> Deactivated;
+
+		// SpawnPoint
+		bool bInteractable = false; // the point type InteractableObject: a generator location
+		bool bNoPole = false;       // the preview is a generator without pole
+
+		// Randomizer
+		int32 MinPopulation = 0;
+		int32 MaxPopulation = 0;
+		TArray<TArray<FWeightedClass>> ActivatedLists;
+		TArray<TArray<FWeightedClass>> DeactivatedLists;
+
+		// ChildActor: the child class. VariationSpawner: the class without a tag.
+		FString ChildClass;
+		TArray<TPair<int32, FString>> Variations; // tile tag, class
+
+		// StaticMesh: collision boxes relative to the component
+		TArray<FBox> Boxes;
+	};
+
+	// One instruction of a construction script that assigns the spawners of randomizers.
+	struct FScriptOp
+	{
+		enum class EKind : uint8
+		{
+			RandomBool, // Name = random bool
+			JumpIfNot,  // to Target when Name is false
+			Jump,       // to Target
+			SetArray,   // Name = Items
+			Assign      // spawners of the randomizer Name = the array Source
+		};
+		EKind Kind = EKind::SetArray;
+		FString Name;
+		FString Source;
+		TArray<FString> Items;
+		int32 Target = 0;
+	};
+
+	// Reaction of a tile to a generator at a spawn point with a tag. bWhenSpawned: Component spawns one of Elements when there is a generator; otherwise Component is removed when there is none.
+	struct FGeneratorRule
+	{
+		FString Tag;
+		FString Component;
+		bool bWhenSpawned = false;
+		TArray<FWeightedClass> Elements;
+	};
+
+	// Template of a Blueprint class: its components in construction order (base class first, depth first) and the data its scripts hold.
+	struct FClassTemplate
+	{
+		FString ClassPath;
+		TArray<FTemplateComponent> Components;
+		TMap<FString, EDirection> Borders; // spawner variable, side
+		TMap<FString, TArray<FString>> RandomizerSpawners; // randomizer variable, spawner variables
+		TArray<TArray<FScriptOp>> RandomizerScripts; // one per class, base class first
+		TArray<FGeneratorRule> GeneratorRules;
+	};
+
+	class IClassSource
+	{
+	public:
+		virtual ~IClassSource() = default;
+		// Null when the path is empty or does not load as a Blueprint class. The pointer stays valid for the lifetime of the source.
+		virtual const FClassTemplate* Find(const FString& ClassPath) = 0;
+	};
+
+	struct FQuadrantShapeRule
+	{
+		EQuadrantShape Shape = EQuadrantShape::None;
+		TArray<TPair<EDirection, int32>> SideLengths;
+	};
+
+	struct FQuadrantCategory
+	{
+		FString Tag;
+		TArray<TPair<EQuadrantShape, TArray<FWeightedClass>>> Pools;
+	};
+
+	struct FPopulationRange
+	{
+		EElement Type = EElement::Generic;
+		FString DefaultClass;
+		int32 Min = 0;
+		int32 Max = 0;
+		float MinDistance = 0.f; // in tiles
+	};
+
+	// Defaults are those of the game's native ProceduralLevelBuilder.
+	struct FPopulationSettings
+	{
+		float TileSize = 1600.f;
+		int32 MapWidth = 0;
+		float GeneratorProximity = 0.5f;
+		float ChestProximity = 1.f;
+		float TotemProximity = 1.f;
+		float HatchProximity = 1.f;
+		float HookProximityToBasement = 1.5f;
+		float OutOfProximityFactor = 0.f;
+		float HeightAmplifier = 3.f;
+		float HeightAmplifierActivationHeight = 350.f;
+	};
+
+	struct FTileInstance
+	{
+		FString ClassPath;
+		FTransform Transform;
+		bool bBlocker = false;
+		int32 X = 0;
+		int32 Y = 0;
+		int32 Flags = 0;
+		int32 BlockWidth = 1;
+		int32 BlockHeight = 1;
+	};
+
+	struct FElementLayoutInput
+	{
+		TArray<FCellData> Cells;
+		int32 MapWidth = 0;
+		int32 MapHeight = 0;
+		int32 BlockerType = 0;
+		int32 BuildingType = 0;
+		FVector2D TileSize = FVector2D(1600.0, 1600.0);
+		int32 Seed = 0;
+		TArray<FTileInstance> Tiles;
+
+		TArray<FQuadrantShapeRule> QuadrantShapes;
+		TArray<FQuadrantCategory> QuadrantCategories;
+		float QuadrantWeightDecay = 0.01f;
+
+		FPopulationSettings Settings;
+		TArray<FPopulationRange> Populations; // ElementsPopulation
+		TArray<FPopulationRange> Managed;     // ManagedElementsPopulation with the overrides of the map's row
+		int32 GeneratorCount = 0;
+		int32 HatchCount = 0;
+		TFunction<float(float)> ChestCurve; // chest count of a random fraction
+		int32 ChestCountModifier = 0;
+		FString GeneratorClass;
+		FString GeneratorNoPoleClass;
+	};
+
+	struct FQuadrant
+	{
+		int32 X = 0;
+		int32 Y = 0;
+		int32 Corner = 0;
+		EQuadrantShape Shape = EQuadrantShape::LShape;
+		int32 RotationOffset = 0;
+	};
+
+	struct FActorPlacement
+	{
+		FString Category;
+		FString Name;
+		FString ClassPath;
+		FTransform Transform;
+	};
+
+	struct FPassCount
+	{
+		FString Name;
+		int32 Target = 0;
+		int32 Candidates = 0;
+		int32 Placed = 0;
+	};
+
+	// State of a tile or a quadrant piece after all passes.
+	struct FHostState
+	{
+		FString Name;
+		FString ClassPath;
+		FTransform Transform;
+		TMap<FString, bool> Activation;    // component variable
+		TMap<FString, FString> Variations; // component variable, class
+		TMap<FString, const TArray<FWeightedClass>*> Elements; // spawner variable, elements set by a randomizer
+	};
+
+	struct FElementLayout
+	{
+		TArray<FQuadrant> Quadrants;
+		TArray<FHostState> Hosts; // the tiles in input order, then the quadrant pieces
+		TArray<FActorPlacement> Actors;
+		TArray<TPair<int32, FString>> RemovedChildActors; // tile index, child actor component variable
+		TArray<FPassCount> Passes;
+	};
+
+	TArray<FQuadrant> FindQuadrants(const FElementLayoutInput& Input);
+
+	FElementLayout BuildElementLayout(const FElementLayoutInput& Input, IClassSource& Classes);
+}

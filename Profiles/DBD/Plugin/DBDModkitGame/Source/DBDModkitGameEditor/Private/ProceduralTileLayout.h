@@ -1,3 +1,5 @@
+// Partly derived from CUE4Parse (Apache License, Version 2.0): see THIRD_PARTY_NOTICES.md in the plugin folder.
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -25,6 +27,7 @@ namespace ProceduralLayout
 	{
 		int32 Blocker = TileTypeNone;
 		int32 Any = TileTypeNone;
+		int32 Building = TileTypeNone;
 	};
 
 	struct FCellData
@@ -36,6 +39,8 @@ namespace ProceduralLayout
 		int32 RawDensity = 0; // jmap value of the Types layer tile, 0 when the cell has none
 		int32 Path = 0;       // EPathType value, 0 when none
 		int32 Flags = 0;      // flip flags of the Base tile, overwritten by the Paths tile when the cell has a path
+		int32 Tag = 0;        // ETileVariation value of the Tags layer, 0 when none
+		int32 QuadrantRotation = 0; // tile of the sixth layer plus one: 1 to 4 force the yaw 0, 180, 270 or 90 of a room, 0 when none
 	};
 
 	struct FTileEntry

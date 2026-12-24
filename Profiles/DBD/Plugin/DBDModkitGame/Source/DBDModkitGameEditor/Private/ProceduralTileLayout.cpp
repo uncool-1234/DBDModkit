@@ -1,3 +1,8 @@
+// The exact candidate rules, the weighted choice and the escape doors are a C++ port of the ProceduralMaps layout code of CUE4Parse
+// (https://github.com/FabianFG/CUE4Parse, CUE4Parse/GameTypes/DBD/Objects/ProceduralMaps), Copyright (c) 2026 FabianFG,
+// licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0.txt in the plugin folder).
+// Changed from the original: rewritten in C++, with relaxation stages for a cell without a match. See THIRD_PARTY_NOTICES.md in the plugin folder.
+
 #include "ProceduralTileLayout.h"
 
 #include "Algo/StableSort.h"

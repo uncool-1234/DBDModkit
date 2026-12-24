@@ -1,24 +1,26 @@
 #include "MapGenerator.h"
 #include "GameDataReflection.h"
+#include "ProceduralClassReader.h"
+#include "ProceduralElementLayout.h"
 #include "ProceduralTileLayout.h"
 #include "CoreMinimal.h"
 
-#include "Algo/StableSort.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "CoreGlobals.h"
 #include "Editor.h"
 #include "EditorLevelUtils.h"
 #include "Engine/Blueprint.h"
+#include "Components/ChildActorComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Curves/CurveFloat.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/DataTable.h"
 #include "Engine/Engine.h"
 #include "Engine/LevelStreamingAlwaysLoaded.h"
 #include "Engine/World.h"
 #include "FileHelpers.h"
-#include "Math/RandomStream.h"
 #include "Math/Vector2D.h"
 #include "Misc/Crc.h"
 #include "Misc/PackageName.h"
@@ -49,25 +51,23 @@ namespace
 	const TCHAR* ElementsFolder = TEXT("Elements");
 	const TCHAR* MapsTableName = TEXT("ProceduralMaps");
 	const TCHAR* GenerationDataPackage = TEXT("/Game/ProceduralLevelGeneration/ProceduralGenerationData");
-	const TCHAR* ExitGateType = TEXT("ExitGate");
-	const TCHAR* BasementType = TEXT("MeatLocker_Big");
-	const TCHAR* BasementAttachmentType = TEXT("Basement_Attachments");
 	const TCHAR* LevelGeneratorClassPath = TEXT("/Game/ProceduralLevelGeneration/LevelGenerator.LevelGenerator_C");
 	const TCHAR* ExitElementFolder = TEXT("/Interactable/Escape/");
 	const TCHAR* GeneratorClassPath = TEXT("/Game/Blueprints/GameplayElements/Interactable/Generator/GeneratorStandard.GeneratorStandard_C");
-	const TCHAR* GeneratorSpawnPointType = TEXT("InteractableObject");
+	const TCHAR* GeneratorNoPoleClassPath = TEXT("/Game/Blueprints/GameplayElements/Interactable/Generator/GeneratorNoPole.GeneratorNoPole_C");
 
-	// Counts of objective elements that no game data defines (the game's own counts are not in the data).
-	constexpr int32 AssumedGeneratorCount = 7;
-	constexpr int32 AssumedSearchableCount = 3;
-	constexpr int32 AssumedHatchCount = 1;
-	constexpr int32 AssumedExitGateCount = 2;
+	// Counts used when GameTypeModifierDefaults has no usable value. A negative generator count there means that the match rules decide.
+	constexpr int32 DefaultGeneratorCount = 7;
+	constexpr int32 DefaultHatchCount = 1;
 	constexpr int32 DefaultEscapeDoorCount = 2;
 	const TCHAR* LightingFolder = TEXT("Lighting");
 	const TCHAR* BaseLayerName = TEXT("Base");
 	const TCHAR* NumbersLayerName = TEXT("Numbers");
 	const TCHAR* TypesLayerName = TEXT("Types");
 	const TCHAR* PathsLayerName = TEXT("Paths");
+	const TCHAR* TagsLayerName = TEXT("Tags");
+	// Optional layer that forces the yaw of quadrant pieces; found by position.
+	constexpr int32 QuadrantRotationLayer = 5;
 	const TCHAR* BlockerTypeName = TEXT("Blocker");
 
 	int32 FlagsFromPaperTile(const FPaperTileInfo Info)
@@ -230,7 +230,8 @@ namespace
 		}
 		OutTypes.Blocker = ReadTileTypeValue(TileClass, BlockerTypeName);
 		OutTypes.Any = ReadTileTypeValue(TileClass, TEXT("Any"));
-		return OutTypes.Blocker > TileTypeNone && OutTypes.Any > TileTypeNone;
+		OutTypes.Building = ReadTileTypeValue(TileClass, TEXT("Building"));
+		return OutTypes.Blocker > TileTypeNone && OutTypes.Any > TileTypeNone && OutTypes.Building > TileTypeNone;
 	}
 
 	// Name of the EscapeTile class that a tile class derives from: the native class or the Blueprint copy. Empty when it derives from neither.
@@ -371,9 +372,9 @@ namespace
 		return true;
 	}
 
-	// Integer value of the EscapeDoorCount modifier in /Game/Data/GameTypeModifierDefaults (IntTunable entry of the Modifiers map).
+	// Integer value of a modifier in /Game/Data/GameTypeModifierDefaults (IntTunable entry of the Modifiers map).
 	// bOutAbsent is set when the map has no entry for the modifier; false with bOutAbsent unset means the value cannot be read.
-	bool ReadEscapeDoorCount(int32& OutCount, bool& bOutAbsent)
+	bool ReadIntModifier(const TCHAR* ModifierName, int32& OutCount, bool& bOutAbsent)
 	{
 		bOutAbsent = false;
 		UObject* Defaults = LoadObject<UObject>(nullptr, TEXT("/Game/Data/GameTypeModifierDefaults.GameTypeModifierDefaults"));
@@ -413,7 +414,7 @@ namespace
 			{
 				KeyName.MidInline(Separator + 1);
 			}
-			if (KeyName != TEXT("EscapeDoorCount"))
+			if (KeyName != ModifierName)
 			{
 				continue;
 			}
@@ -429,6 +430,17 @@ namespace
 		}
 		bOutAbsent = true;
 		return false;
+	}
+
+	// Value of a modifier; Default when it is absent, unreadable or below Minimum.
+	int32 ReadCountModifier(const TCHAR* ModifierName, int32 Default, int32 Minimum)
+	{
+		int32 Value = 0;
+		bool bAbsent = false;
+		const bool bRead = ReadIntModifier(ModifierName, Value, bAbsent);
+		const int32 Result = bRead && Value >= Minimum ? Value : Default;
+		UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: %s=%d default=%d"), ModifierName, Result, bRead && Value >= Minimum ? 0 : 1);
+		return Result;
 	}
 
 	struct FLightSetup
@@ -537,49 +549,36 @@ namespace
 		return Copied;
 	}
 
-	struct FElementSpawner
+	TArray<FPopulationRange> ReadPopulationRanges(const UObject* Data, const TCHAR* Field)
 	{
-		USceneComponent* Component = nullptr;
-		FString TypeName;
-		TArray<TPair<FSoftObjectPath, float>> Elements;
-		TArray<TPair<FSoftObjectPath, float>> DeactivatedElements;
-		bool bActivatedByDefault = true;
-		int32 Tier = 0;
-	};
-
-	struct FPopulationEntry
-	{
-		FString TypeName;
-		FString SpawnPointType;
-		FSoftObjectPath Blueprint;
-		int32 Min = 0;
-		int32 Max = 0;
-		double MinDistance = 0.0; // in tiles, 0 when the entry has none
-	};
-
-	struct FElementStats
-	{
-		int32 Spawned = 0;
-		int32 TypeCount = 0;
-		int32 SkippedSpawners = 0;
-	};
-
-	TArray<FPopulationEntry> ReadPopulationEntries(const UObject* Data, const TCHAR* Field)
-	{
-		TArray<FPopulationEntry> Entries;
-		ForEachStructElement(Data->GetClass(), Data, Field, [&Entries](const UStruct* Struct, const void* Element)
+		TArray<FPopulationRange> Ranges;
+		ForEachStructElement(Data->GetClass(), Data, Field, [&Ranges](const UStruct* Struct, const void* Element)
 		{
-			FPopulationEntry Entry;
-			ReadEnumNameField(Struct, Element, TEXT("Type"), Entry.TypeName);
-			ReadEnumNameField(Struct, Element, TEXT("TileSpawnPointType"), Entry.SpawnPointType);
-			ReadSoftPathField(Struct, Element, TEXT("GameplayElementBlueprint"), Entry.Blueprint);
+			FString SpawnPointType;
+			if (ReadEnumNameField(Struct, Element, TEXT("TileSpawnPointType"), SpawnPointType) && SpawnPointType != TEXT("Unspecified"))
+			{
+				return;
+			}
+			FPopulationRange Range;
 			int64 Value = 0;
-			if (ReadIntField(Struct, Element, TEXT("MinPopulation"), Value)) Entry.Min = static_cast<int32>(Value);
-			if (ReadIntField(Struct, Element, TEXT("MaxPopulation"), Value)) Entry.Max = static_cast<int32>(Value);
-			ReadNumberField(Struct, Element, TEXT("MinDistance"), Entry.MinDistance);
-			Entries.Add(MoveTemp(Entry));
+			if (!ReadIntField(Struct, Element, TEXT("Type"), Value) || Value < 0 || Value >= static_cast<int64>(EElement::Count))
+			{
+				return;
+			}
+			Range.Type = static_cast<EElement>(Value);
+			FSoftObjectPath Blueprint;
+			if (ReadSoftPathField(Struct, Element, TEXT("GameplayElementBlueprint"), Blueprint) && !Blueprint.IsNull())
+			{
+				Range.DefaultClass = Blueprint.ToString();
+			}
+			if (ReadIntField(Struct, Element, TEXT("MinPopulation"), Value)) Range.Min = static_cast<int32>(Value);
+			if (ReadIntField(Struct, Element, TEXT("MaxPopulation"), Value)) Range.Max = static_cast<int32>(Value);
+			double Distance = 0.0;
+			ReadNumberField(Struct, Element, TEXT("MinDistance"), Distance);
+			Range.MinDistance = static_cast<float>(Distance);
+			Ranges.Add(MoveTemp(Range));
 		});
-		return Entries;
+		return Ranges;
 	}
 
 	// Count and distance fields of the tilemap's row in the ProceduralMaps table.
@@ -610,421 +609,240 @@ namespace
 		return false;
 	}
 
-	void SpawnElement(UWorld* World, UClass* Class, const FTransform& Transform, const FString& TypeName, int32 Index)
+	// Quadrant shapes and piece pools of ProceduralGenerationData.
+	void ReadQuadrantData(const UObject* Data, FElementLayoutInput& Input)
 	{
-		FActorSpawnParameters SpawnParameters;
-		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		if (AActor* Actor = World->SpawnActor<AActor>(Class, Transform, SpawnParameters))
+		auto ReadEnumValue = [](const UStruct* Struct, const void* Element, const TCHAR* Field)
 		{
-			Actor->SetActorLabel(FString::Printf(TEXT("%s_%d"), *TypeName, Index));
-			Actor->SetFolderPath(FName(FString(ElementsFolder) / TypeName));
-		}
-		else
+			int64 Value = 0;
+			ReadIntField(Struct, Element, Field, Value);
+			return static_cast<uint8>(Value);
+		};
+		ForEachStructElement(Data->GetClass(), Data, TEXT("QuadrantSpawnTypeProperties"), [&](const UStruct* Struct, const void* Element)
 		{
-			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: spawning element %s_%d (%s) failed"), *TypeName, Index, *Class->GetName());
-		}
-	}
-
-	template <typename T>
-	void ShuffleWithStream(TArray<T>& Items, FRandomStream& Stream)
-	{
-		for (int32 Index = Items.Num() - 1; Index > 0; --Index)
-		{
-			Items.Swap(Index, Stream.RandRange(0, Index));
-		}
-	}
-
-	// {class, weight} entries of an array property of structs holding a soft class "SceneElement" and a "Weight".
-	void ReadWeightedElements(const UStruct* Struct, const void* Container, const TCHAR* Field, TArray<TPair<FSoftObjectPath, float>>& Out)
-	{
-		ForEachStructElement(Struct, Container, Field, [&Out](const UStruct* ElementStruct, const void* Element)
-		{
-			FSoftObjectPath Path;
-			if (!ReadSoftPathField(ElementStruct, Element, TEXT("SceneElement"), Path) || Path.IsNull())
+			FQuadrantShapeRule& Rule = Input.QuadrantShapes.AddDefaulted_GetRef();
+			Rule.Shape = static_cast<EQuadrantShape>(ReadEnumValue(Struct, Element, TEXT("QuadrantSpawnType")));
+			ForEachStructElement(Struct, Element, TEXT("SectionLenghts"), [&](const UStruct* SectionStruct, const void* Section)
 			{
-				return;
-			}
-			double Weight = 1.0;
-			ReadNumberField(ElementStruct, Element, TEXT("Weight"), Weight);
-			Out.Add(TPair<FSoftObjectPath, float>(Path, static_cast<float>(FMath::Max(Weight, 0.0))));
+				int64 Length = 0;
+				ReadIntField(SectionStruct, Section, TEXT("Length"), Length);
+				Rule.SideLengths.Add(TPair<EDirection, int32>(static_cast<EDirection>(ReadEnumValue(SectionStruct, Section, TEXT("Direction"))), static_cast<int32>(Length)));
+			});
+		});
+		ForEachStructElement(Data->GetClass(), Data, TEXT("QuadrantSpawnCategories"), [&](const UStruct* Struct, const void* Element)
+		{
+			FQuadrantCategory& Category = Input.QuadrantCategories.AddDefaulted_GetRef();
+			ReadStringField(Struct, static_cast<const uint8*>(Element), TEXT("QuadrantSpawnTag"), Category.Tag);
+			ForEachStructElement(Struct, Element, TEXT("Items"), [&](const UStruct* ItemStruct, const void* Item)
+			{
+				TArray<FWeightedClass> Pool;
+				ForEachStructElement(ItemStruct, Item, TEXT("Elements"), [&](const UStruct* PieceStruct, const void* Piece)
+				{
+					FSoftObjectPath Path;
+					double Weight = 1.0;
+					ReadSoftPathField(PieceStruct, Piece, TEXT("Element"), Path);
+					ReadNumberField(PieceStruct, Piece, TEXT("Weight"), Weight);
+					Pool.Add({ Path.IsNull() ? FString() : Path.ToString(), static_cast<float>(Weight) });
+				});
+				Category.Pools.Add(TPair<EQuadrantShape, TArray<FWeightedClass>>(static_cast<EQuadrantShape>(ReadEnumValue(ItemStruct, Item, TEXT("Type"))), MoveTemp(Pool)));
+			});
 		});
 	}
 
-	// Weighted random element of the list, loaded; null when it does not load as an actor class.
-	UClass* ChooseElementClass(const TArray<TPair<FSoftObjectPath, float>>& Elements, FRandomStream& Stream)
+	// Populations, distances and counts of the element layout. Missing data leaves the defaults and is logged.
+	void ReadElementData(const FString& TileMapName, FElementLayoutInput& Input)
 	{
-		float TotalWeight = 0.f;
-		for (const TPair<FSoftObjectPath, float>& Element : Elements) TotalWeight += Element.Value;
-		float Roll = Stream.FRand() * TotalWeight;
-		const TPair<FSoftObjectPath, float>* Chosen = &Elements.Last();
-		for (const TPair<FSoftObjectPath, float>& Element : Elements)
+		TArray<FAssetData> DataAssets;
+		FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
+		AssetRegistryModule.Get().GetAssetsByPackageName(FName(GenerationDataPackage), DataAssets);
+		const UObject* Data = DataAssets.Num() > 0 ? DataAssets[0].GetAsset() : nullptr;
+		if (Data)
 		{
-			if (Roll < Element.Value)
+			double Width = 0.0, Height = 0.0;
+			ReadNumberField(Data->GetClass(), Data, TEXT("ProceduralTileWidth"), Width);
+			ReadNumberField(Data->GetClass(), Data, TEXT("ProceduralTileHeight"), Height);
+			if (Width != CellWorldSize || Height != CellWorldSize)
 			{
-				Chosen = &Element;
-				break;
+				UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: the game's tile size is %g x %g, the generator uses %g"), Width, Height, CellWorldSize);
 			}
-			Roll -= Element.Value;
-		}
-		UClass* Class = Cast<UClass>(Chosen->Key.TryLoad());
-		if (!Class || !Class->IsChildOf(AActor::StaticClass()))
-		{
-			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: element class %s did not load"), *Chosen->Key.ToString());
-			return nullptr;
-		}
-		return Class;
-	}
-
-	// Minimum distance in tiles between two objectives of a kind, from the LevelGenerator defaults; 0 when absent.
-	double ReadLevelGeneratorDistance(const TCHAR* Field)
-	{
-		const UClass* Class = LoadObject<UClass>(nullptr, LevelGeneratorClassPath);
-		double Value = 0.0;
-		if (Class)
-		{
-			ReadNumberField(Class, Class->GetDefaultObject(), Field, Value);
-		}
-		return FMath::Max(Value, 0.0);
-	}
-
-	// Indexes into Locations in order, skipping any closer than MinDistance (2D) to an index already taken, until Target are taken.
-	TArray<int32> PickSpaced(const TArray<FVector>& Locations, int32 Target, double MinDistance)
-	{
-		TArray<int32> Picks;
-		for (int32 Index = 0; Index < Locations.Num() && Picks.Num() < Target; ++Index)
-		{
-			const bool bTooClose = MinDistance > 0.0 && Picks.ContainsByPredicate([&](int32 Taken) { return FVector::Dist2D(Locations[Taken], Locations[Index]) < MinDistance; });
-			if (!bTooClose)
+			ReadQuadrantData(Data, Input);
+			Input.Populations = ReadPopulationRanges(Data, TEXT("ElementsPopulation"));
+			Input.Managed = ReadPopulationRanges(Data, TEXT("ManagedElementsPopulation"));
+			const FObjectPropertyBase* CurveProperty = CastField<FObjectPropertyBase>(Data->GetClass()->FindPropertyByName(TEXT("SurvivorItemPopulationProbability")));
+			if (const UCurveFloat* Curve = CurveProperty ? Cast<UCurveFloat>(CurveProperty->GetObjectPropertyValue_InContainer(Data)) : nullptr)
 			{
-				Picks.Add(Index);
+				Input.ChestCurve = [Curve](float Fraction) { return Curve->GetFloatValue(Fraction); };
+			}
+			else
+			{
+				UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: %s has no chest curve, no chests are placed"), GenerationDataPackage);
 			}
 		}
-		return Picks;
-	}
-
-	// Exit gate elements live under Interactable/Escape and have "Escape" in their name; hatches and blockers share the folder.
-	bool IsExitGateElement(const FSoftObjectPath& Path)
-	{
-		const FString Name = Path.GetAssetName();
-		return Path.ToString().Contains(ExitElementFolder) && Name.Contains(TEXT("Escape")) && !Name.Contains(TEXT("Blocker"));
-	}
-
-	// Moves the two spawners that are farthest apart (2D) to the front; with fewer than two spawners the order is unchanged.
-	void OrderFarthestPairFirst(TArray<FElementSpawner>& Spawners)
-	{
-		double Best = -1.0;
-		int32 BestA = 0, BestB = 0;
-		for (int32 A = 0; A < Spawners.Num(); ++A)
+		else
 		{
-			for (int32 B = A + 1; B < Spawners.Num(); ++B)
-			{
-				const double Distance = FVector::DistSquared2D(Spawners[A].Component->GetComponentLocation(), Spawners[B].Component->GetComponentLocation());
-				if (Distance > Best)
-				{
-					Best = Distance;
-					BestA = A;
-					BestB = B;
-				}
-			}
-		}
-		if (Best >= 0.0)
-		{
-			Spawners.Swap(0, BestA);
-			Spawners.Swap(1, BestB == 0 ? BestA : BestB);
-		}
-	}
-
-	// Spawns the gameplay elements of the ActorSpawner and TileSpawnPoint components of the tile actors.
-	FElementStats PopulateElements(UWorld* World, const TArray<AActor*>& TileActors, const FString& TileMapName, FRandomStream& Stream)
-	{
-		FElementStats Stats;
-		UClass* SpawnerClass = LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ActorSpawner"));
-		UClass* SpawnPointClass = LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.TileSpawnPoint"));
-		if (!SpawnerClass || !SpawnPointClass)
-		{
-			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: ActorSpawner or TileSpawnPoint class is not loaded, no elements spawned"));
-			return Stats;
-		}
-
-		TMap<FString, TArray<FElementSpawner>> SpawnersByType;
-		TArray<FElementSpawner> Basements, Attachments;
-		TArray<USceneComponent*> SpawnPoints;
-		for (AActor* Tile : TileActors)
-		{
-			TArray<USceneComponent*> Components;
-			Tile->GetComponents(Components);
-			Components.Sort([](const USceneComponent& A, const USceneComponent& B) { return A.GetName() < B.GetName(); });
-			for (USceneComponent* Component : Components)
-			{
-				if (Component->IsA(SpawnPointClass))
-				{
-					SpawnPoints.Add(Component);
-				}
-				if (!Component->IsA(SpawnerClass))
-				{
-					continue;
-				}
-				FElementSpawner Spawner;
-				Spawner.Component = Component;
-				ReadEnumNameField(SpawnerClass, Component, TEXT("Type"), Spawner.TypeName);
-				ReadBoolField(SpawnerClass, Component, TEXT("ActivatedByDefault"), Spawner.bActivatedByDefault);
-				int64 Tier = 0;
-				if (ReadIntField(SpawnerClass, Component, TEXT("SpawnPriorityTier"), Tier)) Spawner.Tier = static_cast<int32>(Tier);
-				ReadWeightedElements(SpawnerClass, Component, TEXT("ActivatedSceneElement"), Spawner.Elements);
-				ReadWeightedElements(SpawnerClass, Component, TEXT("DeactivatedSceneElement"), Spawner.DeactivatedElements);
-				if (Spawner.TypeName == BasementAttachmentType && (!Spawner.Elements.IsEmpty() || !Spawner.DeactivatedElements.IsEmpty()))
-				{
-					Attachments.Add(MoveTemp(Spawner));
-					continue;
-				}
-				if (Spawner.Elements.IsEmpty())
-				{
-					++Stats.SkippedSpawners;
-					continue;
-				}
-				if (Spawner.TypeName == BasementType)
-				{
-					Basements.Add(MoveTemp(Spawner));
-					continue;
-				}
-				if (Spawner.TypeName == TEXT("Escape") || IsExitGateElement(Spawner.Elements[0].Key))
-				{
-					Spawner.TypeName = ExitGateType;
-				}
-				SpawnersByType.FindOrAdd(Spawner.TypeName).Add(MoveTemp(Spawner));
-			}
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: %s not found: no quadrant pieces, totems, hooks, pallets or chests"), GenerationDataPackage);
 		}
 
 		TMap<FString, double> MapRow;
 		ReadMapRow(TileMapName, MapRow);
-		TArray<FPopulationEntry> Population, Managed;
-		TArray<FAssetData> DataAssets;
-		FAssetRegistryModule& AssetRegistryModule = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
-		AssetRegistryModule.Get().GetAssetsByPackageName(FName(GenerationDataPackage), DataAssets);
-		if (DataAssets.Num() > 0 && DataAssets[0].GetAsset())
-		{
-			Population = ReadPopulationEntries(DataAssets[0].GetAsset(), TEXT("ElementsPopulation"));
-			Managed = ReadPopulationEntries(DataAssets[0].GetAsset(), TEXT("ManagedElementsPopulation"));
-		}
-		else
-		{
-			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: %s not found, using spawner defaults"), GenerationDataPackage);
-		}
-
-		auto RowRange = [&MapRow](const TCHAR* MinField, const TCHAR* MaxField, int32& OutMin, int32& OutMax)
+		auto OverrideRange = [&MapRow](FPopulationRange& Range, const TCHAR* MinField, const TCHAR* MaxField, const TCHAR* DistanceField)
 		{
 			const double* Min = MapRow.Find(MinField);
 			const double* Max = MapRow.Find(MaxField);
-			if (Min && Max && *Min >= 0)
-			{
-				OutMin = static_cast<int32>(*Min);
-				OutMax = static_cast<int32>(FMath::Max(*Min, *Max));
-				return true;
-			}
-			return false;
+			const double* Distance = DistanceField ? MapRow.Find(DistanceField) : nullptr;
+			if (Min && *Min >= 0.0) Range.Min = static_cast<int32>(*Min);
+			if (Max && *Max >= 0.0) Range.Max = static_cast<int32>(*Max);
+			if (Distance && *Distance >= 0.0) Range.MinDistance = static_cast<float>(*Distance);
 		};
-
-		TArray<FString> TypeNames;
-		SpawnersByType.GetKeys(TypeNames);
-		TypeNames.Sort();
-		for (const FString& TypeName : TypeNames)
+		for (FPopulationRange& Range : Input.Managed)
 		{
-			TArray<FElementSpawner>& Spawners = SpawnersByType[TypeName];
-			int32 Min = 0, Max = 0;
-			bool bRanged = false;
-			if (TypeName == TEXT("MeatLocker_Small")) bRanged = RowRange(TEXT("HookMinCount"), TEXT("HookMaxCount"), Min, Max);
-			else if (TypeName == TEXT("Bookshelves")) bRanged = RowRange(TEXT("BookShelvesMinCount"), TEXT("BookShelvesMaxCount"), Min, Max);
-			else if (TypeName == TEXT("LivingWorldObjects")) bRanged = RowRange(TEXT("LivingWorldObjectsMinCount"), TEXT("LivingWorldObjectsMaxCount"), Min, Max);
-			bool bAssumed = false;
-			if (!bRanged)
+			if (Range.Type == EElement::MeatLocker_Small)
 			{
-				const FPopulationEntry* Entry = Managed.FindByPredicate([&TypeName](const FPopulationEntry& E) { return E.TypeName == TypeName; });
-				if (!Entry)
-				{
-					Entry = Population.FindByPredicate([&TypeName](const FPopulationEntry& E) { return E.TypeName == TypeName && E.SpawnPointType == TEXT("Unspecified"); });
-				}
-				if (Entry)
-				{
-					Min = Entry->Min;
-					Max = FMath::Max(Entry->Min, Entry->Max);
-					bRanged = true;
-				}
+				OverrideRange(Range, TEXT("HookMinCount"), TEXT("HookMaxCount"), TEXT("HookMinDistance"));
 			}
-			if (!bRanged)
+			else if (Range.Type == EElement::Bookshelves)
 			{
-				const int32 Assumed = TypeName == TEXT("Searchable") ? AssumedSearchableCount : TypeName == TEXT("Hatch") ? AssumedHatchCount : TypeName == ExitGateType ? AssumedExitGateCount : 0;
-				if (Assumed > 0)
-				{
-					Min = Max = Assumed;
-					bRanged = true;
-					bAssumed = true;
-				}
+				OverrideRange(Range, TEXT("BookShelvesMinCount"), TEXT("BookShelvesMaxCount"), TEXT("BookShelvesMinDistance"));
 			}
-
-			int32 Target = 0;
-			if (bRanged)
+		}
+		for (FPopulationRange& Range : Input.Populations)
+		{
+			if (Range.Type == EElement::LivingWorldObjects)
 			{
-				if (TypeName == ExitGateType)
-				{
-					OrderFarthestPairFirst(Spawners);
-				}
-				else
-				{
-					ShuffleWithStream(Spawners, Stream);
-					Algo::StableSort(Spawners, [](const FElementSpawner& A, const FElementSpawner& B) { return A.Tier > B.Tier; });
-				}
-				Target = FMath::Min(Stream.RandRange(Min, Max), Spawners.Num());
+				OverrideRange(Range, TEXT("LivingWorldObjectsMinCount"), TEXT("LivingWorldObjectsMaxCount"), nullptr);
 			}
-			else
-			{
-				Spawners.RemoveAll([](const FElementSpawner& S) { return !S.bActivatedByDefault; });
-				Target = Spawners.Num();
-			}
-
-			double MinDistance = 0.0;
-			if (const FPopulationEntry* ManagedEntry = Managed.FindByPredicate([&TypeName](const FPopulationEntry& E) { return E.TypeName == TypeName; }))
-			{
-				MinDistance = ManagedEntry->MinDistance;
-			}
-			const double* RowDistance = TypeName == TEXT("MeatLocker_Small") ? MapRow.Find(TEXT("HookMinDistance")) : TypeName == TEXT("Bookshelves") ? MapRow.Find(TEXT("BookShelvesMinDistance")) : nullptr;
-			if (RowDistance && *RowDistance > 0.0)
-			{
-				MinDistance = *RowDistance;
-			}
-			if (TypeName == TEXT("Searchable")) MinDistance = ReadLevelGeneratorDistance(TEXT("MinProximityBetweenChests"));
-			else if (TypeName == TEXT("Hatch")) MinDistance = ReadLevelGeneratorDistance(TEXT("MinProximityBetweenHatches"));
-			TArray<FVector> Locations;
-			for (const FElementSpawner& Candidate : Spawners)
-			{
-				Locations.Add(Candidate.Component->GetComponentLocation());
-			}
-			const TArray<int32> Picks = bRanged ? PickSpaced(Locations, Target, MinDistance * CellWorldSize) : PickSpaced(Locations, Target, 0.0);
-			const int32 Short = Target - Picks.Num();
-
-			int32 Spawned = 0;
-			for (const int32 PickIndex : Picks)
-			{
-				const FElementSpawner& Spawner = Spawners[PickIndex];
-				if (UClass* Class = ChooseElementClass(Spawner.Elements, Stream))
-				{
-					SpawnElement(World, Class, Spawner.Component->GetComponentTransform(), TypeName, Spawned);
-					++Spawned;
-				}
-			}
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d assumed=%d short=%d"), *TypeName, Target, Spawners.Num(), Spawned, bAssumed ? 1 : 0, Short);
-			Stats.Spawned += Spawned;
-			++Stats.TypeCount;
 		}
 
-		const AActor* BasementTile = nullptr;
-		if (Basements.Num() > 0)
+		if (const UClass* Builder = LoadObject<UClass>(nullptr, LevelGeneratorClassPath))
 		{
-			const FElementSpawner& Basement = Basements[Stream.RandRange(0, Basements.Num() - 1)];
-			BasementTile = Basement.Component->GetOwner();
-			int32 Spawned = 0;
-			if (UClass* Class = ChooseElementClass(Basement.Elements, Stream))
+			auto ReadSetting = [Builder](const TCHAR* Field, float& Out)
 			{
-				SpawnElement(World, Class, Basement.Component->GetComponentTransform(), TEXT("Basement"), 0);
-				Spawned = 1;
-			}
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element Basement target=1 spawners=%d spawned=%d assumed=0 short=0 tile=%s"), Basements.Num(), Spawned, *BasementTile->GetActorLabel());
-			Stats.Spawned += Spawned;
-			++Stats.TypeCount;
+				double Value = 0.0;
+				if (ReadNumberField(Builder, Builder->GetDefaultObject(), Field, Value))
+				{
+					Out = static_cast<float>(Value);
+				}
+			};
+			ReadSetting(TEXT("MinProximityBetweenGenerators"), Input.Settings.GeneratorProximity);
+			ReadSetting(TEXT("MinProximityBetweenChests"), Input.Settings.ChestProximity);
+			ReadSetting(TEXT("MinProximityBetweenTotems"), Input.Settings.TotemProximity);
+			ReadSetting(TEXT("MinProximityBetweenHatches"), Input.Settings.HatchProximity);
+			ReadSetting(TEXT("SmallMeatLockerMinProximityFromKillerLair"), Input.Settings.HookProximityToBasement);
+			ReadSetting(TEXT("FactorToAdjustToWhenOutOfProximity"), Input.Settings.OutOfProximityFactor);
+			ReadSetting(TEXT("HeightAmplifier"), Input.Settings.HeightAmplifier);
+			ReadSetting(TEXT("HeightAmplifierActivationHeight"), Input.Settings.HeightAmplifierActivationHeight);
+			ReadSetting(TEXT("QuadTileWeightRateOfDecay"), Input.QuadrantWeightDecay);
 		}
 		else
 		{
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element Basement target=0 spawners=0 spawned=0 assumed=0 short=0"));
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: %s not found, using the native defaults of the level builder"), LevelGeneratorClassPath);
 		}
+		Input.GeneratorCount = ReadCountModifier(TEXT("GeneratorCount"), DefaultGeneratorCount, 0);
+		Input.HatchCount = ReadCountModifier(TEXT("EscapeHatchCount"), DefaultHatchCount, 0);
+		Input.ChestCountModifier = ReadCountModifier(TEXT("InGameChestCountModifier"), 0, MIN_int32);
+		Input.GeneratorClass = GeneratorClassPath;
+		Input.GeneratorNoPoleClass = GeneratorNoPoleClassPath;
+	}
 
-		// Attachments of a basement tile use the activated elements, those of every other tile the deactivated ones.
-		int32 AttachmentsSpawned = 0;
-		for (const FElementSpawner& Attachment : Attachments)
+	// Exit gate elements live under Interactable/Escape and have "Escape" in their name; hatches and blockers share the folder.
+	bool IsExitGateElement(const FString& ClassPath)
+	{
+		const FString Name = FPackageName::ObjectPathToObjectName(ClassPath);
+		return ClassPath.Contains(ExitElementFolder) && Name.Contains(TEXT("Escape")) && !Name.Contains(TEXT("Blocker"));
+	}
+
+	struct FElementStats
+	{
+		int32 Spawned = 0;
+		int32 Failed = 0;
+		int32 ExitGates = 0;
+		int32 MovedComponents = 0;
+		int32 MissingClasses = 0;
+	};
+
+	// Compares the components of the spawned tiles with the templates the layout was computed from. Returns the number that is absent or elsewhere.
+	int32 CountMovedComponents(const TArray<AActor*>& TileActors, const FElementLayoutInput& Input, FProceduralClassReader& Reader)
+	{
+		int32 Moved = 0, Compared = 0;
+		for (int32 Index = 0; Index < TileActors.Num(); ++Index)
 		{
-			const TArray<TPair<FSoftObjectPath, float>>& Elements = Attachment.Component->GetOwner() == BasementTile ? Attachment.Elements : Attachment.DeactivatedElements;
-			if (Elements.IsEmpty())
+			const FClassTemplate* Template = Reader.Find(Input.Tiles[Index].ClassPath);
+			if (!Template)
 			{
 				continue;
 			}
-			if (UClass* Class = ChooseElementClass(Elements, Stream))
+			TInlineComponentArray<USceneComponent*> Components(TileActors[Index]);
+			for (const FTemplateComponent& Expected : Template->Components)
 			{
-				SpawnElement(World, Class, Attachment.Component->GetComponentTransform(), BasementAttachmentType, AttachmentsSpawned);
-				++AttachmentsSpawned;
-			}
-		}
-		if (Attachments.Num() > 0)
-		{
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d assumed=0 short=0"), BasementAttachmentType, Attachments.Num(), Attachments.Num(), AttachmentsSpawned);
-			Stats.Spawned += AttachmentsSpawned;
-			++Stats.TypeCount;
-		}
-
-		if (!SpawnersByType.Contains(ExitGateType))
-		{
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=0 spawners=0 spawned=0 assumed=1 short=0"), ExitGateType);
-		}
-
-		if (UClass* GeneratorClass = LoadObject<UClass>(nullptr, GeneratorClassPath))
-		{
-			TArray<USceneComponent*> Matching;
-			for (USceneComponent* Point : SpawnPoints)
-			{
-				FString PointType;
-				if (ReadEnumNameField(SpawnPointClass, Point, TEXT("TileSpawnPointType"), PointType) && PointType == GeneratorSpawnPointType)
+				USceneComponent* const* Component = Components.FindByPredicate([&Expected](const USceneComponent* Candidate) { return Candidate->GetName() == Expected.Variable; });
+				const FTransform Transform = Expected.Transform * TileActors[Index]->GetActorTransform();
+				++Compared;
+				if (!Component || !(*Component)->GetComponentLocation().Equals(Transform.GetLocation(), 1.0) || !(*Component)->GetComponentQuat().Equals(Transform.GetRotation(), 0.01))
 				{
-					Matching.Add(Point);
+					++Moved;
+					UE_LOG(LogDbdMapGenerator, Verbose, TEXT("Map Generator: component %s of %s %s"), *Expected.Variable, *TileActors[Index]->GetActorLabel(), Component ? TEXT("is not where its template puts it") : TEXT("is absent"));
 				}
 			}
-			ShuffleWithStream(Matching, Stream);
-			TArray<FVector> Locations;
-			for (const USceneComponent* Point : Matching)
-			{
-				Locations.Add(Point->GetComponentLocation());
-			}
-			const TArray<int32> Picks = PickSpaced(Locations, AssumedGeneratorCount, ReadLevelGeneratorDistance(TEXT("MinProximityBetweenGenerators")) * CellWorldSize);
-			for (int32 Index = 0; Index < Picks.Num(); ++Index)
-			{
-				SpawnElement(World, GeneratorClass, Matching[Picks[Index]]->GetComponentTransform(), TEXT("Generator"), Index);
-			}
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element Generator target=%d spawners=%d spawned=%d assumed=1 short=%d"), AssumedGeneratorCount, Matching.Num(), Picks.Num(), AssumedGeneratorCount - Picks.Num());
-			Stats.Spawned += Picks.Num();
-			++Stats.TypeCount;
 		}
-		else
+		UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: template check components=%d moved=%d"), Compared, Moved);
+		return Moved;
+	}
+
+	// Lays out and spawns everything but the tiles.
+	FElementStats PopulateElements(UWorld* World, const TArray<AActor*>& TileActors, const FElementLayoutInput& Input)
+	{
+		FElementStats Stats;
+		FProceduralClassReader Reader;
+		if (!Reader.IsReady())
 		{
-			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: generator class %s did not load"), GeneratorClassPath);
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: a spawner class of the game is not loaded, no elements spawned"));
+			return Stats;
+		}
+		const FElementLayout Layout = BuildElementLayout(Input, Reader);
+		for (const FPassCount& Pass : Layout.Passes)
+		{
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d short=%d"), *Pass.Name, Pass.Target, Pass.Candidates, Pass.Placed, FMath::Max(0, Pass.Target - Pass.Placed));
 		}
 
-		for (const FPopulationEntry& Entry : Population)
+		TMap<FString, int32> Numbers;
+		for (const FActorPlacement& Placement : Layout.Actors)
 		{
-			if (Entry.Blueprint.IsNull() || Entry.SpawnPointType == TEXT("Unspecified") || Entry.SpawnPointType == TEXT("Survivor") || Entry.SpawnPointType == TEXT("Killer"))
+			const FString Category = IsExitGateElement(Placement.ClassPath) ? FString(TEXT("ExitGate")) : Placement.Category;
+			int32& Number = Numbers.FindOrAdd(Category);
+			FActorSpawnParameters SpawnParameters;
+			SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			AActor* Actor = World->SpawnActor<AActor>(Reader.FindClass(Placement.ClassPath), Placement.Transform, SpawnParameters);
+			if (!Actor)
 			{
+				UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: spawning element %s (%s) failed"), *Placement.Name, *Placement.ClassPath);
+				++Stats.Failed;
 				continue;
 			}
-			UClass* Class = Cast<UClass>(Entry.Blueprint.TryLoad());
-			if (!Class || !Class->IsChildOf(AActor::StaticClass()))
+			UE_LOG(LogDbdMapGenerator, Verbose, TEXT("Map Generator: element %s_%d is %s"), *Category, Number, *Placement.Name);
+			Actor->SetActorLabel(FString::Printf(TEXT("%s_%d"), *Category, Number++));
+			Actor->SetFolderPath(FName(FString(ElementsFolder) / Category));
+			++Stats.Spawned;
+		}
+		const int32* ExitGates = Numbers.Find(TEXT("ExitGate"));
+		Stats.ExitGates = ExitGates ? *ExitGates : 0;
+
+		Stats.MovedComponents = CountMovedComponents(TileActors, Input, Reader);
+		for (const TPair<int32, FString>& Removed : Layout.RemovedChildActors)
+		{
+			TInlineComponentArray<UChildActorComponent*> Children(TileActors[Removed.Key]);
+			for (UChildActorComponent* Child : Children)
 			{
-				continue;
-			}
-			TArray<USceneComponent*> Matching;
-			for (USceneComponent* Point : SpawnPoints)
-			{
-				FString PointType;
-				if (ReadEnumNameField(SpawnPointClass, Point, TEXT("TileSpawnPointType"), PointType) && PointType == Entry.SpawnPointType)
+				if (Child->GetName() == Removed.Value)
 				{
-					Matching.Add(Point);
+					Child->SetChildActorClass(nullptr);
 				}
 			}
-			ShuffleWithStream(Matching, Stream);
-			const int32 Target = FMath::Min(Stream.RandRange(Entry.Min, FMath::Max(Entry.Min, Entry.Max)), Matching.Num());
-			const FString Name = FString(TEXT("SpawnPoint_")) + Entry.SpawnPointType;
-			for (int32 Index = 0; Index < Target; ++Index)
-			{
-				SpawnElement(World, Class, Matching[Index]->GetComponentTransform(), Name, Index);
-			}
-			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d"), *Name, Target, Matching.Num(), Target);
-			Stats.Spawned += Target;
-			++Stats.TypeCount;
 		}
+		for (const FString& Missing : Reader.GetMissingClasses())
+		{
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element class %s did not load"), *Missing);
+		}
+		Stats.MissingClasses = Reader.GetMissingClasses().Num();
 		return Stats;
 	}
 
@@ -1094,7 +912,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	FTileTypes Types;
 	if (!ReadTileTypes(Types))
 	{
-		return Fail(OutError, TEXT("Tile types Blocker and Any are not in the Type enum of the tile class"));
+		return Fail(OutError, TEXT("Tile types Blocker, Any and Building are not in the Type enum of the tile class"));
 	}
 	UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme %s, %d tile classes in %s, %d escape tiles, %d out-of-world tile classes left out, tileTypes blocker=%d any=%d"),
 		*Theme.Name, Catalogue.Num(), *FString::Join(Theme.TileFolders, TEXT(", ")), EscapeTileClasses, SkippedOutOfWorld, Types.Blocker, Types.Any);
@@ -1114,6 +932,8 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	const UPaperTileLayer* NumbersLayer = FindTileLayer(TileMap, NumbersLayerName);
 	const UPaperTileLayer* TypesLayer = FindTileLayer(TileMap, TypesLayerName);
 	const UPaperTileLayer* PathsLayer = FindTileLayer(TileMap, PathsLayerName);
+	const UPaperTileLayer* TagsLayer = FindTileLayer(TileMap, TagsLayerName);
+	const UPaperTileLayer* RotationLayer = TileMap->TileLayers.IsValidIndex(QuadrantRotationLayer) ? TileMap->TileLayers[QuadrantRotationLayer].Get() : nullptr;
 
 	TArray<FCellData> Cells;
 	Cells.SetNum(MapWidth * MapHeight);
@@ -1143,6 +963,14 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 				Cell.RawDensity = Density;
 				Cell.Density = (Density == DensityUnspecified || Density == DensityEmpty) ? 0 : Density;
 			}
+			if (GetLayerIndex(TagsLayer, X, Y, Index))
+			{
+				Cell.Tag = Index + 1;
+			}
+			if (GetLayerIndex(RotationLayer, X, Y, Index))
+			{
+				Cell.QuadrantRotation = Index + 1;
+			}
 			FPaperTileInfo PathInfo;
 			if (GetLayerIndex(PathsLayer, X, Y, Index, &PathInfo))
 			{
@@ -1157,7 +985,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	{
 		int32 ReadCount = 0;
 		bool bAbsent = false;
-		if (ReadEscapeDoorCount(ReadCount, bAbsent))
+		if (ReadIntModifier(TEXT("EscapeDoorCount"), ReadCount, bAbsent))
 		{
 			EscapeDoorCount = ReadCount;
 			bEscapeDoorsAssumed = false;
@@ -1194,6 +1022,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 
 	int32 UnmappedFlipCount = 0;
 	TArray<AActor*> TileActors;
+	FElementLayoutInput ElementInput;
 	for (const FPlacement& Placement : Placements)
 	{
 		const FTileEntry& Tile = Catalogue[Placement.TileIndex];
@@ -1215,14 +1044,23 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		Actor->SetActorLabel(FString::Printf(TEXT("%s_%d_%d"), *Tile.Name, Placement.X, Placement.Y));
 		Actor->SetFolderPath(FName(TilesFolder));
 		TileActors.Add(Actor);
+		ElementInput.Tiles.Add({ Tile.Class->GetPathName(), Transform, Tile.Type == Types.Blocker, Placement.X, Placement.Y, Placement.Flags, Placement.BlockWidth, Placement.BlockHeight });
 	}
-
-	FRandomStream Stream(Settings.Seed);
 
 	FElementStats ElementStats;
 	if (Settings.bPopulateElements)
 	{
-		ElementStats = PopulateElements(World, TileActors, TileMapName, Stream);
+		ElementInput.Cells = Cells;
+		ElementInput.MapWidth = MapWidth;
+		ElementInput.MapHeight = MapHeight;
+		ElementInput.BlockerType = Types.Blocker;
+		ElementInput.BuildingType = Types.Building;
+		ElementInput.TileSize = FVector2D(CellWorldSize, CellWorldSize);
+		ElementInput.Seed = Settings.Seed;
+		ElementInput.Settings.TileSize = CellWorldSize;
+		ElementInput.Settings.MapWidth = MapWidth;
+		ReadElementData(TileMapName, ElementInput);
+		ElementStats = PopulateElements(World, TileActors, ElementInput);
 	}
 
 	TArray<FString> LightingParts;
@@ -1280,9 +1118,9 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	UE_LOG(LogDbdMapGenerator, Log,
-		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d exact=%d relaxed=%d/%d/%d escapes=%d unmappedFlip=%d elements=%d elementTypes=%d skippedSpawners=%d depthOnlyHidden=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d exact=%d relaxed=%d/%d/%d escapes=%d unmappedFlip=%d elements=%d elementsFailed=%d exitGates=%d movedComponents=%d missingClasses=%d depthOnlyHidden=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
 		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), Layout.CoveredCount, Layout.UnresolvedCells.Num(), Layout.ExactCount,
-		Layout.RelaxedDropDensity, Layout.RelaxedDropPath, Layout.RelaxedTypeNumber, EscapeCount, UnmappedFlipCount, ElementStats.Spawned, ElementStats.TypeCount, ElementStats.SkippedSpawners, DepthOnlyHidden, *LightingSummary,
+		Layout.RelaxedDropDensity, Layout.RelaxedDropPath, Layout.RelaxedTypeNumber, EscapeCount, UnmappedFlipCount, ElementStats.Spawned, ElementStats.Failed, ElementStats.ExitGates, ElementStats.MovedComponents, ElementStats.MissingClasses, DepthOnlyHidden, *LightingSummary,
 		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
 
 	return true;
