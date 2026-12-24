@@ -17,6 +17,8 @@ DEFINE_LOG_CATEGORY(LogDbdPlaytest);
 namespace
 {
 	constexpr float MouseScale = 0.5f;
+	constexpr float WalkMoveSpeed = 226.f;
+	constexpr float SprintMoveSpeed = 400.f;
 	const TCHAR* const PartComponentPrefix = TEXT("PlaytestPart_");
 	const TCHAR* const SurvivorPartMeshes[] =
 	{
@@ -146,6 +148,9 @@ void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
 	{
 		Survivor->AddMovementInput(YawMatrix.GetUnitAxis(EAxis::Y), Right);
 	}
+
+	// The crouched speed is a value of its own (MaxWalkSpeedCrouched), so sprint has no effect while crouched.
+	Survivor->GetCharacterMovement()->MaxWalkSpeed = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift) ? SprintMoveSpeed : WalkMoveSpeed;
 
 	if (WasInputKeyJustPressed(EKeys::C))
 	{
