@@ -9,7 +9,7 @@ public class DBDModkitGameEditor : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"Core", "CoreUObject", "Engine", "Slate", "SlateCore", "InputCore", "ToolMenus", "UnrealEd", "LevelEditor",
-			"AssetRegistry", "Paper2D",
+			"AssetRegistry", "Paper2D", "GameplayTags",
 		});
 	}
 }
