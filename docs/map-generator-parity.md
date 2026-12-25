@@ -15,15 +15,15 @@ Maps generated in the editor from the seed and player count of a real DBD 10.3.2
 | Totems, hatch, chests | 8 of 8 | 8 of 8 | 8 of 8 |
 | Pallets (`Bookshelves`) | 15 of 15 | 19 of 19 | 16 of 16 |
 | Content (`Generic`) | 235 of 235 | 155 of 155 | 222 of 222 |
-| Edge objects | 14 of 14 | **164 of 178** | **23 of 35** |
+| Edge objects (offline, not yet in the editor) | 14 of 14 | 168 of 168 | 26 of 26 |
 
-The other 62 tilemaps generate without a failed spawn or an unresolved cell, with one seed each. They are not compared with a match, so this shows that they generate, not that they match.
+For edge objects the match also has no actor that the generator leaves out. The other 62 tilemaps generate without a failed spawn or an unresolved cell, with one seed each. They are not compared with a match, so this shows that they generate, not that they match.
 
 ## Possible improvements
 
 In the order of expected use.
 
-1. **Edge objects: test against the physics scene.** The generator places 14 actors on `Ion_level_01` and 12 on `Frm_Silo` that the game leaves out, and misses a few the game has. The order, the random draws and the tests between edge objects agree with the matches. The likely gap is the test against the collision of the map: the game queries the physics scene, the generator uses boxes around the simple collision. An overlap query in the editor world at the failing places would show whether that is the cause.
+1. **Edge objects: check in the editor.** The present test against the collision agrees with the three matches offline, on class data exported with CUE4Parse. A run in the editor has to show that the class reader delivers the same collision: triangles from the cooked physics data, collision responses, and the settings of `BP_CollisionTool`. Expected are 14, 168 and 26 placed edge objects, all of them in the match.
 2. **Box components away from their template.** `template check moved=` is not 0 on 12 of the 65 maps: `Qtm_Level_01` 18, `Qtm_Level_02` 5, `Qui_Level_01` 4, `Qat_Lab` 2, and 1 on `Frm_Barn`, `Frm_Cornfield`, `Frm_Farmhouse`, `Frm_Slaughterhouse`, `Frm_Silo`, `Ion_level_01`, `LM_Liminal` and `Wal_Level_01`. On `Frm_Silo` and `Ion_level_01` they are the collision volumes `Collision_Structure2` and `ClockTower_GroundNonBlocking_Volume03`. The layout uses the template's place, so an edge object near them can be judged wrongly. On `Qat_Lab` one is a spawner of quadrant pieces (`TopRightSpawner`). `LogDbdMapGenerator Verbose` names each one.
 3. **Passes that follow CUE4Parse.** Border sides, tile variations and the walls of the generator rules are not checked against the game's code. CUE4Parse `158f7469` (2026-12-23) has the same DBD layout code as the version these passes come from.
 4. **Event tilemaps.** `Frm_Cornfield_Cake` gets no exits and no basement because its cells have no numbers; `Jnk_Scrapyard_Cake` gets no basement and, with some seeds, place holders. The game's rule for them is not known.
@@ -64,7 +64,7 @@ A rule that was fitted to a match says little about other maps. For a new dump, 
 | `Hos_Treatment`, pieces and content | 218 of 231 predicted actors, 75 door actors not predicted |
 | `Hos_Treatment`, edge objects | 6 of 67 |
 
-The present rules for content, quadrant yaw and edge objects were completed with the `Hos_Treatment` dump, so they have no blind result yet.
+The present rules for content, quadrant yaw and edge objects were completed with the dumps, so they have no blind result yet. For edge objects the matches cannot tell apart complex and simple collision, whether child actors of the own tile block, and whether the response to pawns counts; these parts are read from the code only.
 
 ### Offline checks
 
@@ -98,4 +98,5 @@ Local, not in the repository:
 | Test project, `gen.py`, `run.ps1`, `cmp_editor.py`, `shot2.py`, logs and actor lists | `SUBAGENTS\DiligentConcordat\editor` |
 | Tile prototype, seed scan of all maps, findings | `SUBAGENTS\DiligentConcordat\gamecheck` |
 | Object rules, code addresses | `SUBAGENTS\PatientConcordance` |
-| Quadrant pieces, content, edge objects: prototype, blind predictions; `near.py` and `hits.py` for item 1 | `SUBAGENTS\LucidConcomitance` |
+| Quadrant pieces, content: prototype, blind predictions | `SUBAGENTS\LucidConcomitance` |
+| Edge objects: code addresses, prototype of the collision test, export of the collision, comparison with the C++ code | `SUBAGENTS\RigorousTestimony` |
