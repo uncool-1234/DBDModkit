@@ -44,6 +44,7 @@ namespace
 	const TCHAR* PluginTileFolder = TEXT("Blueprints/Tiles");
 	const TCHAR* AmbianceManagerActorClassPath = TEXT("/Script/GraphicsExtensions.GMAmbianceManagerActor");
 	const TCHAR* ThemeTableName = TEXT("LevelGen_ThemePropertiesDB");
+	const TCHAR* EventTableName = TEXT("LevelGen_EventSubstitutionsDB");
 	const TCHAR* LightTableName = TEXT("LevelGen_LightDataDB");
 	const TCHAR* CommonTilePath = TEXT("00-Common");
 	const TCHAR* ParadisePackage = TEXT("/Game/Maps/Paradise");
@@ -171,7 +172,7 @@ namespace
 				{
 					OutTheme.TileFolders.Add(GetThemeTileFolder(TilePath));
 				}
-				if (!TilePath.StartsWith(TEXT("/")) && !OutTheme.TileFolders.Contains(CommonTilePath))
+				if (!OutTheme.TileFolders.Contains(CommonTilePath))
 				{
 					OutTheme.TileFolders.Add(CommonTilePath);
 				}
@@ -183,9 +184,33 @@ namespace
 		return false;
 	}
 
-	bool IsExcludedTileName(const FString& Name)
+	// Name endings of the tiles that belong to an event or a game mode. The game leaves them out unless that event or mode runs; the tilemaps made for one end the same way.
+	TArray<FString> ReadEventTileSuffixes(const FString& TileMapName)
 	{
-		return Name.Contains(TEXT("Backup")) || Name.Contains(TEXT("backup")) || Name.Contains(TEXT("_OLD")) || Name.Contains(TEXT("_old"));
+		TArray<FString> Suffixes;
+		for (const FAssetData& TableAsset : FindAssetsByName(UDataTable::StaticClass(), EventTableName))
+		{
+			const UDataTable* Table = Cast<UDataTable>(TableAsset.GetAsset());
+			if (!Table || !Table->GetRowStruct())
+			{
+				continue;
+			}
+			for (const TPair<FName, uint8*>& Row : Table->GetRowMap())
+			{
+				FString Suffix;
+				if (ReadStringField(Table->GetRowStruct(), Row.Value, TEXT("_eventTileSuffix"), Suffix) && !Suffix.IsEmpty() && !TileMapName.EndsWith(Suffix))
+				{
+					Suffixes.AddUnique(Suffix);
+				}
+			}
+		}
+		return Suffixes;
+	}
+
+	// Tile Blueprints by name, so that the prop Blueprints in the tile folders are not loaded.
+	bool IsTileName(const FString& Name, const TArray<FString>& EventSuffixes)
+	{
+		return (Name.Contains(TEXT("_TL_")) || Name.Contains(TEXT("Tile"))) && !EventSuffixes.ContainsByPredicate([&Name](const FString& Suffix) { return Name.EndsWith(Suffix); });
 	}
 
 	// Value of an enumerator by its short name, read through the Type property of the tile class; -1 when the enum has no such name.
@@ -231,7 +256,8 @@ namespace
 		OutTypes.Blocker = ReadTileTypeValue(TileClass, BlockerTypeName);
 		OutTypes.Any = ReadTileTypeValue(TileClass, TEXT("Any"));
 		OutTypes.Building = ReadTileTypeValue(TileClass, TEXT("Building"));
-		return OutTypes.Blocker > TileTypeNone && OutTypes.Any > TileTypeNone && OutTypes.Building > TileTypeNone;
+		OutTypes.Signature = ReadTileTypeValue(TileClass, TEXT("Signature"));
+		return OutTypes.Blocker > TileTypeNone && OutTypes.Any > TileTypeNone && OutTypes.Building > TileTypeNone && OutTypes.Signature > TileTypeNone;
 	}
 
 	// Name of the EscapeTile class that a tile class derives from: the native class or the Blueprint copy. Empty when it derives from neither.
@@ -253,7 +279,32 @@ namespace
 		return FString();
 	}
 
-	TArray<FTileEntry> BuildTileCatalogue(const TArray<FString>& TileFolders, int32& OutSkippedOutOfWorld, int32& OutEscapeTiles)
+	// The tile lists EscapeDoor (value 0) among its AvailableEscapeTypes.
+	bool HasEscapeDoor(const UClass* Class, const void* Cdo)
+	{
+		const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Class->FindPropertyByName(TEXT("AvailableEscapeTypes")));
+		if (!ArrayProperty)
+		{
+			return false;
+		}
+		const FEnumProperty* EnumProperty = CastField<FEnumProperty>(ArrayProperty->Inner);
+		const FNumericProperty* ItemProperty = EnumProperty ? EnumProperty->GetUnderlyingProperty() : CastField<FNumericProperty>(ArrayProperty->Inner);
+		if (!ItemProperty)
+		{
+			return false;
+		}
+		FScriptArrayHelper Helper(ArrayProperty, ArrayProperty->ContainerPtrToValuePtr<void>(Cdo));
+		for (int32 Index = 0; Index < Helper.Num(); ++Index)
+		{
+			if (ItemProperty->GetSignedIntPropertyValue(Helper.GetRawPtr(Index)) == 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	TArray<FTileEntry> BuildTileCatalogue(const TArray<FString>& TileFolders, const FString& TileMapName, int32& OutSkippedOutOfWorld, int32& OutEscapeTiles)
 	{
 		OutSkippedOutOfWorld = 0;
 		OutEscapeTiles = 0;
@@ -283,11 +334,13 @@ namespace
 		AssetRegistry.GetAssets(Filter, Assets);
 		Assets.Sort([](const FAssetData& A, const FAssetData& B) { return A.GetObjectPathString() < B.GetObjectPathString(); });
 
+		const TArray<FString> EventSuffixes = ReadEventTileSuffixes(TileMapName);
+		UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: event tile suffixes left out: %s"), *FString::Join(EventSuffixes, TEXT(", ")));
 		for (const FAssetData& Asset : Assets)
 		{
 			FString Name = Asset.AssetName.ToString();
 			Name.RemoveFromEnd(TEXT("_C"));
-			if (!Name.StartsWith(TEXT("BP_TL_")) || IsExcludedTileName(Name) || Catalogue.ContainsByPredicate([&Name](const FTileEntry& Entry) { return Entry.Name == Name; }))
+			if (!IsTileName(Name, EventSuffixes))
 			{
 				continue;
 			}
@@ -313,7 +366,7 @@ namespace
 			FTileEntry Entry;
 			Entry.Class = Class;
 			Entry.Name = Name;
-			Entry.AssetPath = Asset.GetObjectPathString();
+			Entry.PackagePath = Asset.PackageName.ToString();
 			int64 Value = 0;
 			if (ReadIntField(Class, Cdo, TEXT("Type"), Value)) Entry.Type = static_cast<int32>(Value);
 			if (ReadIntField(Class, Cdo, TEXT("Density"), Value)) Entry.RawDensity = static_cast<int32>(Value);
@@ -321,9 +374,15 @@ namespace
 			if (ReadIntField(Class, Cdo, TEXT("Number"), Value)) Entry.Number = static_cast<int32>(Value);
 			if (ReadIntField(Class, Cdo, TEXT("MaximumCount"), Value)) Entry.MaximumCount = static_cast<int32>(Value);
 			if (ReadIntField(Class, Cdo, TEXT("MinimumSpacing"), Value)) Entry.MinimumSpacing = static_cast<int32>(Value);
+			if (ReadIntField(Class, Cdo, TEXT("MaximumSpacing"), Value)) Entry.MaximumSpacing = static_cast<int32>(Value);
+			if (ReadIntField(Class, Cdo, TEXT("SpawnPriorityTier"), Value)) Entry.PriorityTier = static_cast<int32>(Value);
+			if (ReadIntField(Class, Cdo, TEXT("BasementType"), Value)) Entry.BasementType = static_cast<int32>(Value);
+			ReadBoolField(Class, Cdo, TEXT("TypeSpacing"), Entry.bTypeSpacing);
+			ReadBoolField(Class, Cdo, TEXT("DiagonalSpacing"), Entry.bDiagonalSpacing);
+			ReadBoolField(Class, Cdo, TEXT("PlaceHolder"), Entry.bPlaceHolder);
+			Entry.bExitDoor = HasEscapeDoor(Class, Cdo);
 			ReadNumberField(Class, Cdo, TEXT("Weight"), Entry.Weight);
 			ReadBoolField(Class, Cdo, TEXT("Replacement"), Entry.bReplacement);
-			Entry.Density = (Entry.RawDensity == DensityUnspecified || Entry.RawDensity == DensityEmpty) ? 0 : Entry.RawDensity;
 			const FString EscapeBase = FindEscapeBase(Class);
 			Entry.bEscape = !EscapeBase.IsEmpty();
 			if (Entry.bEscape)
@@ -907,12 +966,12 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 
 	int32 SkippedOutOfWorld = 0;
 	int32 EscapeTileClasses = 0;
-	TArray<FTileEntry> Catalogue = BuildTileCatalogue(Theme.TileFolders, SkippedOutOfWorld, EscapeTileClasses);
-	Catalogue.Sort([](const FTileEntry& A, const FTileEntry& B) { return FCString::Strcmp(*A.AssetPath, *B.AssetPath) < 0; });
+	TArray<FTileEntry> Catalogue = BuildTileCatalogue(Theme.TileFolders, TileMapName, SkippedOutOfWorld, EscapeTileClasses);
+	Catalogue.Sort([](const FTileEntry& A, const FTileEntry& B) { return FCString::Stricmp(*A.PackagePath, *B.PackagePath) < 0; });
 	FTileTypes Types;
 	if (!ReadTileTypes(Types))
 	{
-		return Fail(OutError, TEXT("Tile types Blocker, Any and Building are not in the Type enum of the tile class"));
+		return Fail(OutError, TEXT("Tile types Blocker, Any, Building and Signature are not in the Type enum of the tile class"));
 	}
 	UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme %s, %d tile classes in %s, %d escape tiles, %d out-of-world tile classes left out, tileTypes blocker=%d any=%d"),
 		*Theme.Name, Catalogue.Num(), *FString::Join(Theme.TileFolders, TEXT(", ")), EscapeTileClasses, SkippedOutOfWorld, Types.Blocker, Types.Any);
@@ -959,9 +1018,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 			}
 			if (GetLayerIndex(TypesLayer, X, Y, Index))
 			{
-				const int32 Density = Index + 1;
-				Cell.RawDensity = Density;
-				Cell.Density = (Density == DensityUnspecified || Density == DensityEmpty) ? 0 : Density;
+				Cell.RawDensity = Index + 1;
 			}
 			if (GetLayerIndex(TagsLayer, X, Y, Index))
 			{
@@ -1117,9 +1174,9 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	UE_LOG(LogDbdMapGenerator, Log,
-		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d exact=%d relaxed=%d/%d/%d escapes=%d unmappedFlip=%d elements=%d elementsFailed=%d exitGates=%d movedComponents=%d missingClasses=%d depthOnlyHidden=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
-		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), Layout.CoveredCount, Layout.UnresolvedCells.Num(), Layout.ExactCount,
-		Layout.RelaxedDropDensity, Layout.RelaxedDropPath, Layout.RelaxedTypeNumber, EscapeCount, UnmappedFlipCount, ElementStats.Spawned, ElementStats.Failed, ElementStats.ExitGates, ElementStats.MovedComponents, ElementStats.MissingClasses, DepthOnlyHidden, *LightingSummary,
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d placeHolders=%d escapes=%d basement=%d unmappedFlip=%d elements=%d elementsFailed=%d exitGates=%d movedComponents=%d missingClasses=%d depthOnlyHidden=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), Layout.CoveredCount, Layout.UnresolvedCells.Num(), Layout.PlaceHolderCount,
+		EscapeCount, Layout.bBasement ? 1 : 0, UnmappedFlipCount, ElementStats.Spawned, ElementStats.Failed, ElementStats.ExitGates, ElementStats.MovedComponents, ElementStats.MissingClasses, DepthOnlyHidden, *LightingSummary,
 		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
 
 	return true;

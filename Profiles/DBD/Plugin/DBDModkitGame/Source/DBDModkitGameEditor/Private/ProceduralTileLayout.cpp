@@ -1,143 +1,52 @@
-// The exact candidate rules, the weighted choice and the escape doors are a C++ port of the ProceduralMaps layout code of CUE4Parse
+// The stream initialization and the exit orientation are a C++ port of the ProceduralMaps layout code of CUE4Parse
 // (https://github.com/FabianFG/CUE4Parse, CUE4Parse/GameTypes/DBD/Objects/ProceduralMaps), Copyright (c) 2026 FabianFG,
 // licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0.txt in the plugin folder).
-// Changed from the original: rewritten in C++, with relaxation stages for a cell without a match. See THIRD_PARTY_NOTICES.md in the plugin folder.
+// Changed from the original: rewritten in C++; order, choice and orientation of the tiles follow the game. See THIRD_PARTY_NOTICES.md in the plugin folder.
 
 #include "ProceduralTileLayout.h"
-
-#include "Algo/StableSort.h"
 
 namespace ProceduralLayout
 {
 namespace
 {
-	// Relaxation stages of the candidate filter, tried after the exact rules find no candidate, in this order.
-	enum class EStage : int32
-	{
-		DropDensity,  // Type, Number, Path
-		DropPath,     // Type, Number, Density
-		TypeNumber,   // Type, Number
-	};
+	constexpr int32 NoYaw = -1;
+	constexpr double SmallestWeight = 1e-6;
+	constexpr double LargestWeight = 1e6;
+	constexpr double ZeroWeight = 1e-15;
 
-	bool HasUsableWeight(const FTileEntry& Tile)
+	int32 FlagsFromYaw(int32 Yaw)
 	{
-		return FMath::IsFinite(Tile.Weight) && Tile.Weight > 0.0;
-	}
-
-	bool CellMatchesDensity(int32 CellRawDensity, int32 TileRawDensity)
-	{
-		return CellRawDensity == DensityUnspecified || TileRawDensity == DensityUnspecified || CellRawDensity == TileRawDensity;
-	}
-
-	FPlacement MakePlacement(const TArray<FTileEntry>& Catalogue, int32 TileIndex, int32 X, int32 Y, int32 Flags)
-	{
-		const FTileEntry& Tile = Catalogue[TileIndex];
-		FPlacement Placement;
-		Placement.TileIndex = TileIndex;
-		Placement.X = X;
-		Placement.Y = Y;
-		Placement.Flags = Flags;
-		const bool bSwapped = (Flags & FlagDiagonal) != 0;
-		Placement.BlockWidth = bSwapped ? Tile.Height : Tile.Width;
-		Placement.BlockHeight = bSwapped ? Tile.Width : Tile.Height;
-		return Placement;
-	}
-
-	int32 CountPlacements(const TArray<FPlacement>& Placements, int32 TileIndex)
-	{
-		int32 Count = 0;
-		for (const FPlacement& Placement : Placements)
+		switch (Yaw)
 		{
-			Count += Placement.TileIndex == TileIndex ? 1 : 0;
+		case 90: return FlagHorizontal | FlagDiagonal;
+		case 180: return FlagHorizontal | FlagVertical;
+		case 270: return FlagVertical | FlagDiagonal;
+		default: return 0;
 		}
-		return Count;
 	}
 
-	int32 ChebyshevDistance(int32 AX, int32 AY, int32 BX, int32 BY)
+	// The game's shuffle: every swap draws from the whole array.
+	template <typename T>
+	void ShuffleArray(TArray<T>& Items, FRandomStream& Stream)
 	{
-		return FMath::Max(FMath::Abs(AX - BX), FMath::Abs(AY - BY));
-	}
-
-	// Type of the relaxation filter: Any on either side matches.
-	bool LegacyTypeMatches(int32 CellType, int32 TileType, const FTileTypes& Types)
-	{
-		return CellType == Types.Any || TileType == Types.Any || CellType == TileType;
-	}
-
-	bool StageUsesDensity(EStage Stage)
-	{
-		return Stage == EStage::DropPath;
-	}
-
-	bool StageUsesPath(EStage Stage)
-	{
-		return Stage == EStage::DropDensity;
-	}
-
-	// Footprint inside the map, every covered cell unoccupied with the same Type and Number as the anchor.
-	bool BlockFits(const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, int32 BlockWidth, int32 BlockHeight)
-	{
-		if (X + BlockWidth > MapWidth || Y + BlockHeight > MapHeight)
+		if (Items.Num() <= 1)
 		{
-			return false;
+			return;
 		}
-		const FCellData& Anchor = Cells[Y * MapWidth + X];
-		for (int32 DY = 0; DY < BlockHeight; ++DY)
+		for (int32 Index = Items.Num() - 1; Index >= 0; --Index)
 		{
-			for (int32 DX = 0; DX < BlockWidth; ++DX)
+			const int32 Other = Stream.RandHelper(Items.Num());
+			if (Other != Index)
 			{
-				const int32 Index = (Y + DY) * MapWidth + (X + DX);
-				const FCellData& Cell = Cells[Index];
-				if (!Cell.bValid || Covered[Index] || Cell.Type != Anchor.Type || Cell.Number != Anchor.Number)
-				{
-					return false;
-				}
+				const T Item = Items[Index];
+				Items[Index] = Items[Other];
+				Items[Other] = Item;
 			}
 		}
-		return true;
 	}
 
-	// Candidates of a relaxation stage: the cell's flags, and the quarter turn for rectangular tiles.
-	TArray<FPlacement> CollectLegacyCandidates(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, EStage Stage, const FTileTypes& Types)
-	{
-		TArray<FPlacement> Candidates;
-		const FCellData& Cell = Cells[Y * MapWidth + X];
-		const bool bUseDensity = StageUsesDensity(Stage);
-		const bool bUsePath = StageUsesPath(Stage);
-		for (int32 TileIndex = 0; TileIndex < Catalogue.Num(); ++TileIndex)
-		{
-			const FTileEntry& Tile = Catalogue[TileIndex];
-			if (!HasUsableWeight(Tile) || !LegacyTypeMatches(Cell.Type, Tile.Type, Types) || Tile.Number != Cell.Number)
-			{
-				continue;
-			}
-			if (bUseDensity && Cell.Density != 0 && Tile.Density != 0 && Tile.Density != Cell.Density)
-			{
-				continue;
-			}
-			if (bUsePath && Cell.Path != 0 && Tile.Path != Cell.Path)
-			{
-				continue;
-			}
-			const FPlacement Oriented = MakePlacement(Catalogue, TileIndex, X, Y, Cell.Flags);
-			if (BlockFits(Cells, Covered, MapWidth, MapHeight, X, Y, Oriented.BlockWidth, Oriented.BlockHeight))
-			{
-				Candidates.Add(Oriented);
-			}
-			if (Tile.Width != Tile.Height)
-			{
-				const FPlacement Turned = MakePlacement(Catalogue, TileIndex, X, Y, QuarterTurnFlags);
-				if (BlockFits(Cells, Covered, MapWidth, MapHeight, X, Y, Turned.BlockWidth, Turned.BlockHeight))
-				{
-					Candidates.Add(Turned);
-				}
-			}
-		}
-		return Candidates;
-	}
-
-	// Escape door flags of a Blocker cell at the border: the open side faces out. False for other cells.
-	bool TryGetEscapeFlags(const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, const FTileTypes& Types, int32& OutFlags)
+	// Escape door yaw of a Blocker cell at the border: the open side faces out. False for other cells.
+	bool TryGetExitYaw(const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, const FTileTypes& Types, int32& OutYaw)
 	{
 		auto TypeAt = [&Cells, MapWidth, MapHeight](int32 CellX, int32 CellY) -> int32
 		{
@@ -148,381 +57,527 @@ namespace
 		const int32 Right = TypeAt(X + 1, Y);
 		const int32 Up = TypeAt(X, Y - 1);
 		const int32 Down = TypeAt(X, Y + 1);
-
-		OutFlags = 0;
 		if (Left == Blocker && Right == Blocker)
 		{
-			if (Down > Blocker && Up == TileTypeNone)
-			{
-				return true;
-			}
-			if (Up > Blocker && Down == TileTypeNone)
-			{
-				OutFlags = FlagHorizontal | FlagVertical;
-				return true;
-			}
+			OutYaw = Down > Blocker ? 0 : 180;
+			return Down > Blocker ? Up == TileTypeNone : Up > Blocker && Down == TileTypeNone;
 		}
-		else if (Up == Blocker && Down == Blocker)
+		if (Up == Blocker && Down == Blocker)
 		{
-			if (Right > Blocker && Left == TileTypeNone)
-			{
-				OutFlags = FlagVertical | FlagDiagonal;
-				return true;
-			}
-			if (Left > Blocker && Right == TileTypeNone)
-			{
-				OutFlags = FlagHorizontal | FlagDiagonal;
-				return true;
-			}
+			OutYaw = Right > Blocker ? 270 : 90;
+			return Right > Blocker ? Left == TileTypeNone : Left > Blocker && Right == TileTypeNone;
 		}
 		return false;
 	}
 
-	// The footprint covers a cell whose escape door flags are the placement's flags.
-	bool EscapeCanSpawn(const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FPlacement& Placement, const FTileTypes& Types)
+	// Weighted choice in list order. A choice that does not fit is switched off and the draw repeated.
+	class FWeightedPicker
 	{
-		if (Placement.X + Placement.BlockWidth > MapWidth || Placement.Y + Placement.BlockHeight > MapHeight)
+	public:
+		void Add(int32 Item, double Weight)
 		{
-			return false;
-		}
-		for (int32 Y = Placement.Y; Y < Placement.Y + Placement.BlockHeight; ++Y)
-		{
-			for (int32 X = Placement.X; X < Placement.X + Placement.BlockWidth; ++X)
+			if (Weight > ZeroWeight)
 			{
-				int32 Flags = 0;
-				if (TryGetEscapeFlags(Cells, MapWidth, MapHeight, X, Y, Types, Flags) && Flags == Placement.Flags)
+				Items.Add(Item);
+				Weights.Add(FMath::Clamp(Weight, SmallestWeight, LargestWeight));
+			}
+		}
+
+		// Position of the choice, INDEX_NONE without a draw when nothing is left.
+		int32 Pick(FRandomStream& Stream) const
+		{
+			double Total = 0.0;
+			for (const double Weight : Weights)
+			{
+				Total += Weight;
+			}
+			if (Total <= ZeroWeight)
+			{
+				return INDEX_NONE;
+			}
+			double Remaining = FMath::Max(static_cast<double>(Stream.GetFraction()), SmallestWeight) * Total;
+			int32 Last = INDEX_NONE;
+			for (int32 Index = 0; Index < Weights.Num(); ++Index)
+			{
+				if (Weights[Index] <= ZeroWeight)
 				{
-					return true;
+					continue;
+				}
+				Last = Index;
+				if (Remaining < Weights[Index])
+				{
+					break;
+				}
+				Remaining -= Weights[Index];
+			}
+			return Last;
+		}
+
+		int32 GetItem(int32 Position) const { return Items[Position]; }
+		void SwitchOff(int32 Position) { Weights[Position] = 0.0; }
+
+	private:
+		TArray<int32> Items;
+		TArray<double> Weights;
+	};
+
+	class FTileLayoutBuilder
+	{
+	public:
+		FTileLayoutBuilder(const TArray<FTileEntry>& InCatalogue, const TArray<FCellData>& InCells, int32 InMapWidth, int32 InMapHeight, const FTileTypes& InTypes, int32 Seed)
+			: Catalogue(InCatalogue)
+			, Cells(InCells)
+			, MapWidth(InMapWidth)
+			, MapHeight(InMapHeight)
+			, Types(InTypes)
+			, SelectionStream(MakeProceduralStream(Seed, TileSelectionStream))
+			, OrientationStream(MakeProceduralStream(Seed, TileOrientationStream))
+		{
+			Occupants.Init(INDEX_NONE, MapWidth * MapHeight);
+			Counts.SetNumZeroed(Catalogue.Num());
+			TurnPaths(Seed);
+		}
+
+		FTileLayout Build(int32 Seed, int32 ExitCount)
+		{
+			PlaceExits(Seed, ExitCount);
+			PlaceBasement(Seed);
+			FillCells(Seed);
+			return MoveTemp(Layout);
+		}
+
+	private:
+		// Yaw of every cell: none without a path, else the flags of the path tile and a random turn where the path has a symmetry.
+		void TurnPaths(int32 Seed)
+		{
+			FRandomStream Stream = MakeProceduralStream(Seed, PathTurnStream);
+			CellYaws.Init(NoYaw, Cells.Num());
+			for (int32 Index = 0; Index < Cells.Num(); ++Index)
+			{
+				const FCellData& Cell = Cells[Index];
+				if (!Cell.bValid || Cell.Path == PathNone)
+				{
+					continue;
+				}
+				int32 Yaw = 0;
+				YawFromFlags(Cell.Flags, Yaw);
+				if (Cell.Path == PathCrossroads)
+				{
+					Yaw += Stream.RandHelper(4) * 90;
+				}
+				else if (Cell.Path == PathStraight && Cell.Type != Types.Blocker)
+				{
+					Yaw += Stream.RandHelper(2) * 180;
+				}
+				CellYaws[Index] = Yaw % 360;
+			}
+		}
+
+		int32 CellIndex(int32 X, int32 Y) const { return Y * MapWidth + X; }
+		bool IsInside(int32 X, int32 Y) const { return X >= 0 && X < MapWidth && Y >= 0 && Y < MapHeight; }
+
+		static int32 ComparedPath(int32 Path) { return Path == PathOrientationOnly || Path == PathUnspecified ? PathNone : Path; }
+
+		bool IsCoveredByAny(int32 Type) const { return Type >= Types.Any && Type <= Types.Signature; }
+
+		bool TypesMatch(int32 CellType, int32 TileType) const
+		{
+			return CellType == TileType || (CellType == Types.Any && IsCoveredByAny(TileType)) || (TileType == Types.Any && IsCoveredByAny(CellType));
+		}
+
+		bool PropertiesMatch(const FCellData& Cell, const FTileEntry& Tile, bool bAnyNumber = false) const
+		{
+			return TypesMatch(Cell.Type, Tile.Type)
+				&& (bAnyNumber || Cell.Number == 0 || Cell.Number == Tile.Number)
+				&& (Cell.RawDensity == DensityUnspecified || Tile.RawDensity == DensityUnspecified || Cell.RawDensity == Tile.RawDensity)
+				&& ComparedPath(Cell.Path) == ComparedPath(Tile.Path);
+		}
+
+		// Cells with the tile's properties in row order, then shuffled. Exits go to cells of any number.
+		TArray<FIntPoint> FindCells(const FTileEntry& Tile, FRandomStream& Stream) const
+		{
+			TArray<FIntPoint> Result;
+			for (int32 Y = 0; Y < MapHeight; ++Y)
+			{
+				for (int32 X = 0; X < MapWidth; ++X)
+				{
+					if (PropertiesMatch(Cells[CellIndex(X, Y)], Tile, Tile.bEscape))
+					{
+						Result.Add(FIntPoint(X, Y));
+					}
 				}
 			}
+			ShuffleArray(Result, Stream);
+			return Result;
 		}
-		return false;
-	}
 
-	// Footprint inside the map, every covered cell unoccupied and with the anchor's Type, Path, Number and Flags, and a density the tile matches.
-	bool CanPlace(const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, const FPlacement& Placement, const FTileEntry& Tile)
-	{
-		if (Placement.X + Placement.BlockWidth > MapWidth || Placement.Y + Placement.BlockHeight > MapHeight)
+		// Cells of the 3x3 block around a cell, itself included, that have the same properties.
+		int32 CountEqualNeighbours(const FIntPoint& Point) const
 		{
+			const FCellData& Cell = Cells[CellIndex(Point.X, Point.Y)];
+			const int32 Yaw = CellYaws[CellIndex(Point.X, Point.Y)];
+			int32 Count = 0;
+			for (int32 Y = Point.Y - 1; Y <= Point.Y + 1; ++Y)
+			{
+				for (int32 X = Point.X - 1; X <= Point.X + 1; ++X)
+				{
+					if (!IsInside(X, Y))
+					{
+						continue;
+					}
+					const FCellData& Other = Cells[CellIndex(X, Y)];
+					const int32 OtherYaw = CellYaws[CellIndex(X, Y)];
+					Count += TypesMatch(Cell.Type, Other.Type)
+						&& (Cell.Number == 0 || Cell.Number == Other.Number)
+						&& (Cell.RawDensity == DensityUnspecified || Other.RawDensity == DensityUnspecified || Cell.RawDensity == Other.RawDensity)
+						&& ComparedPath(Cell.Path) == ComparedPath(Other.Path)
+						&& (Yaw == NoYaw || OtherYaw == NoYaw || Yaw == OtherYaw) ? 1 : 0;
+				}
+			}
+			return Count;
+		}
+
+		// First cell of a block of the size that covers the cell and lies on free cells with the tile's properties. A block of more than one cell draws among all of them.
+		bool FindBlock(const FTileEntry& Tile, const FIntPoint& Point, int32 Width, int32 Height, FIntPoint& OutFirst)
+		{
+			if (Width == 1 && Height == 1)
+			{
+				OutFirst = Point;
+				return true;
+			}
+			TArray<FIntPoint> Blocks;
+			for (int32 FirstY = Point.Y - Height + 1; FirstY <= Point.Y; ++FirstY)
+			{
+				for (int32 FirstX = Point.X - Width + 1; FirstX <= Point.X; ++FirstX)
+				{
+					bool bFits = true;
+					for (int32 Y = FirstY; Y < FirstY + Height && bFits; ++Y)
+					{
+						for (int32 X = FirstX; X < FirstX + Width && bFits; ++X)
+						{
+							bFits = IsInside(X, Y) && Occupants[CellIndex(X, Y)] == INDEX_NONE && PropertiesMatch(Cells[CellIndex(X, Y)], Tile);
+						}
+					}
+					if (bFits)
+					{
+						Blocks.Add(FIntPoint(FirstX, FirstY));
+					}
+				}
+			}
+			if (Blocks.IsEmpty())
+			{
+				return false;
+			}
+			OutFirst = Blocks[OrientationStream.RandHelper(Blocks.Num())];
+			return true;
+		}
+
+		// Block and yaw of a tile on a cell. Without a given yaw, one of the yaws that fit is drawn.
+		bool FitTile(const FTileEntry& Tile, const FIntPoint& Point, int32& InOutYaw, FIntPoint& OutFirst)
+		{
+			const bool bSwapped = InOutYaw == 90 || InOutYaw == 270;
+			FIntPoint First;
+			const bool bFits = FindBlock(Tile, Point, bSwapped ? Tile.Height : Tile.Width, bSwapped ? Tile.Width : Tile.Height, First);
+			if (InOutYaw != NoYaw)
+			{
+				OutFirst = First;
+				return bFits;
+			}
+			FIntPoint TurnedFirst = First;
+			const bool bTurnedFits = Tile.Width == Tile.Height ? bFits : FindBlock(Tile, Point, Tile.Height, Tile.Width, TurnedFirst);
+			TArray<TPair<int32, FIntPoint>> Options;
+			if (bFits)
+			{
+				Options.Add(TPair<int32, FIntPoint>(0, First));
+				Options.Add(TPair<int32, FIntPoint>(180, First));
+			}
+			if (bTurnedFits)
+			{
+				Options.Add(TPair<int32, FIntPoint>(90, TurnedFirst));
+				Options.Add(TPair<int32, FIntPoint>(270, TurnedFirst));
+			}
+			if (Options.IsEmpty())
+			{
+				return false;
+			}
+			const TPair<int32, FIntPoint>& Option = Options[OrientationStream.RandHelper(Options.Num())];
+			InOutYaw = Option.Key;
+			OutFirst = Option.Value;
+			return true;
+		}
+
+		bool HasTileWithin(int32 TileIndex, const FIntPoint& Point, int32 Distance) const
+		{
+			const FTileEntry& Tile = Catalogue[TileIndex];
+			for (int32 DX = -Distance; DX <= Distance; ++DX)
+			{
+				for (int32 DY = -Distance; DY <= Distance; ++DY)
+				{
+					if ((DX == 0 && DY == 0) || !IsInside(Point.X + DX, Point.Y + DY))
+					{
+						continue;
+					}
+					if (Tile.bDiagonalSpacing && FMath::RoundToInt(FMath::Sqrt(static_cast<float>(DX * DX + DY * DY))) > Distance)
+					{
+						continue;
+					}
+					const int32 Other = Occupants[CellIndex(Point.X + DX, Point.Y + DY)];
+					if (Other != INDEX_NONE && (Other == TileIndex || (Tile.bTypeSpacing && Catalogue[Other].Type == Tile.Type)))
+					{
+						return true;
+					}
+				}
+			}
 			return false;
 		}
-		const FCellData& Anchor = Cells[Placement.Y * MapWidth + Placement.X];
-		for (int32 Y = Placement.Y; Y < Placement.Y + Placement.BlockHeight; ++Y)
+
+		bool HasSpacing(int32 TileIndex, const FIntPoint& Point, bool bIgnoreMaximum) const
 		{
-			for (int32 X = Placement.X; X < Placement.X + Placement.BlockWidth; ++X)
+			const FTileEntry& Tile = Catalogue[TileIndex];
+			if (Tile.MinimumSpacing > 0 && HasTileWithin(TileIndex, Point, Tile.MinimumSpacing))
 			{
-				const int32 Index = Y * MapWidth + X;
-				const FCellData& Cell = Cells[Index];
-				if (Covered[Index] || !Cell.bValid || Cell.Type != Anchor.Type || !CellMatchesDensity(Cell.RawDensity, Tile.RawDensity) || Cell.Path != Anchor.Path || Cell.Number != Anchor.Number || Cell.Flags != Anchor.Flags)
+				return false;
+			}
+			if (bIgnoreMaximum || Tile.MaximumSpacing <= 0)
+			{
+				return true;
+			}
+			bool bAnyPlaced = Counts[TileIndex] > 0;
+			for (int32 Other = 0; Other < Catalogue.Num() && Tile.bTypeSpacing && !bAnyPlaced; ++Other)
+			{
+				bAnyPlaced = Counts[Other] > 0 && Catalogue[Other].Type == Tile.Type;
+			}
+			return !bAnyPlaced || HasTileWithin(TileIndex, Point, Tile.MaximumSpacing + 1);
+		}
+
+		bool TryPlace(int32 TileIndex, const FIntPoint& Point, bool bIgnoreMaximum = false)
+		{
+			const FTileEntry& Tile = Catalogue[TileIndex];
+			if (Tile.MaximumCount > 0 && Counts[TileIndex] >= Tile.MaximumCount)
+			{
+				return false;
+			}
+			int32 Yaw = CellYaws[CellIndex(Point.X, Point.Y)];
+			if (Tile.bEscape)
+			{
+				if (!TryGetExitYaw(Cells, MapWidth, MapHeight, Point.X, Point.Y, Types, Yaw))
 				{
 					return false;
 				}
 			}
-		}
-		return true;
-	}
-
-	// Candidates of the exact rules for cell (X, Y), in catalogue order.
-	TArray<FPlacement> CollectExactCandidates(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, const FTileTypes& Types)
-	{
-		TArray<FPlacement> Candidates;
-		const FCellData& Cell = Cells[Y * MapWidth + X];
-		for (int32 TileIndex = 0; TileIndex < Catalogue.Num(); ++TileIndex)
-		{
-			const FTileEntry& Tile = Catalogue[TileIndex];
-			if (Tile.bEscape && (Tile.Path == PathNone || Tile.Number == 0))
+			else if (Tile.Type == Types.Blocker && Yaw == NoYaw)
 			{
-				continue;
+				Yaw = 0;
 			}
-			if (!HasUsableWeight(Tile))
+			FIntPoint First;
+			if (!FitTile(Tile, Point, Yaw, First) || !HasSpacing(TileIndex, First, bIgnoreMaximum))
 			{
-				continue;
-			}
-			if (Cell.Type != Types.Any && Tile.Type != Cell.Type)
-			{
-				continue;
-			}
-			if (!CellMatchesDensity(Cell.RawDensity, Tile.RawDensity))
-			{
-				continue;
-			}
-			if (Cell.Number != 0 && Tile.Number != Cell.Number)
-			{
-				continue;
-			}
-			if (Tile.Path != Cell.Path)
-			{
-				continue;
+				return false;
 			}
 
-			if (Tile.bEscape)
+			FPlacement Placement;
+			Placement.TileIndex = TileIndex;
+			Placement.X = First.X;
+			Placement.Y = First.Y;
+			Placement.Flags = FlagsFromYaw(Yaw);
+			const bool bSwapped = Yaw == 90 || Yaw == 270;
+			Placement.BlockWidth = bSwapped ? Tile.Height : Tile.Width;
+			Placement.BlockHeight = bSwapped ? Tile.Width : Tile.Height;
+			for (int32 Y = First.Y; Y < First.Y + Placement.BlockHeight; ++Y)
 			{
-				for (const int32 Flags : { 0, FlagHorizontal | FlagVertical, FlagVertical | FlagDiagonal, FlagHorizontal | FlagDiagonal })
+				for (int32 X = First.X; X < First.X + Placement.BlockWidth; ++X)
 				{
-					const FPlacement Escape = MakePlacement(Catalogue, TileIndex, X, Y, Flags);
-					if (EscapeCanSpawn(Cells, MapWidth, MapHeight, Escape, Types) && CanPlace(Cells, Covered, MapWidth, MapHeight, Escape, Tile))
+					Occupants[CellIndex(X, Y)] = TileIndex;
+				}
+			}
+			++Counts[TileIndex];
+			Layout.CoveredCount += Placement.BlockWidth * Placement.BlockHeight;
+			Layout.PlaceHolderCount += Tile.bPlaceHolder ? 1 : 0;
+			Layout.Placements.Add(Placement);
+			return true;
+		}
+
+		// Theme part of a tile number: the numbers 171 to 180 belong to theme 18. Tiles for every theme have the number 0.
+		static int32 ThemeOfNumber(int32 Number) { return FMath::DivideAndRoundUp(Number, 10); }
+
+		void PlaceExits(int32 Seed, int32 ExitCount)
+		{
+			FRandomStream Stream = MakeProceduralStream(Seed, ExitStream);
+			int32 Theme = 0;
+			for (const FCellData& Cell : Cells)
+			{
+				Theme = FMath::Max(Theme, ThemeOfNumber(Cell.Number));
+			}
+			TArray<int32> ExitTiles;
+			for (int32 Index = 0; Index < Catalogue.Num(); ++Index)
+			{
+				if (Catalogue[Index].bExitDoor && IsInBank(Catalogue[Index]))
+				{
+					ExitTiles.Add(Index);
+				}
+			}
+			for (int32 Exit = 0; Exit < ExitCount; ++Exit)
+			{
+				TArray<int32> Shuffled = ExitTiles;
+				ShuffleArray(Shuffled, Stream);
+				auto IsOfTheme = [this, &Shuffled](int32 Number) { return Shuffled.FilterByPredicate([this, Number](int32 Tile) { return ThemeOfNumber(Catalogue[Tile].Number) == Number; }); };
+				TArray<int32> Candidates = IsOfTheme(Theme);
+				if (Candidates.IsEmpty())
+				{
+					Candidates = IsOfTheme(0);
+				}
+				// A second attempt gives up the maximum distance to the exit that is already there.
+				if (!TryPlaceExit(Candidates, Stream, false) && !(Exit > 0 && TryPlaceExit(Candidates, Stream, true)))
+				{
+					return;
+				}
+				++Layout.ExitCount;
+				Stream.GetUnsignedInt(); // drawn by the game for the door actor of the tile
+			}
+		}
+
+		bool TryPlaceExit(const TArray<int32>& Candidates, FRandomStream& Stream, bool bIgnoreMaximum)
+		{
+			for (const int32 TileIndex : Candidates)
+			{
+				for (const FIntPoint& Point : FindCells(Catalogue[TileIndex], Stream))
+				{
+					if (Occupants[CellIndex(Point.X, Point.Y)] == INDEX_NONE && TryPlace(TileIndex, Point, bIgnoreMaximum))
 					{
-						Candidates.Add(Escape);
+						return true;
 					}
 				}
-				continue;
 			}
+			return false;
+		}
 
-			const FPlacement Placement = MakePlacement(Catalogue, TileIndex, X, Y, Cell.Flags);
-			if (CanPlace(Cells, Covered, MapWidth, MapHeight, Placement, Tile))
-			{
-				Candidates.Add(Placement);
-			}
-			// A rectangular tile without path or flags can also lie across the other axis.
-			if (Cell.Path != PathNone || Cell.Flags != 0 || Tile.Width == Tile.Height)
-			{
-				continue;
-			}
-			const FPlacement Turned = MakePlacement(Catalogue, TileIndex, X, Y, QuarterTurnFlags);
-			if (CanPlace(Cells, Covered, MapWidth, MapHeight, Turned, Tile))
-			{
-				Candidates.Add(Turned);
-			}
-		}
-		return Candidates;
-	}
-
-	// Priority of a candidate, smaller is preferred: larger footprint first, then the tiles not escape, not replacement, below MaximumCount and spaced.
-	int64 PriorityKey(const FPlacement& Candidate, const TArray<FTileEntry>& Catalogue, const TArray<FPlacement>& Placements)
-	{
-		const FTileEntry& Tile = Catalogue[Candidate.TileIndex];
-		const bool bReached = Tile.MaximumCount > 0 && CountPlacements(Placements, Candidate.TileIndex) >= Tile.MaximumCount;
-		bool bViolatesSpacing = false;
-		for (const FPlacement& Previous : Placements)
+		// The basement tiles are listed by basement type, the types in the order of their first tile.
+		void PlaceBasement(int32 Seed)
 		{
-			if (Previous.TileIndex == Candidate.TileIndex && ChebyshevDistance(Previous.X, Previous.Y, Candidate.X, Candidate.Y) <= Tile.MinimumSpacing)
+			FRandomStream Stream = MakeProceduralStream(Seed, BasementCellStream);
+			TArray<int32> BasementTypes;
+			for (const FTileEntry& Tile : Catalogue)
 			{
-				bViolatesSpacing = true;
-				break;
-			}
-		}
-		const int64 Bits = (Tile.bEscape ? 8 : 0) | (Tile.bReplacement ? 4 : 0) | (bReached ? 2 : 0) | (bViolatesSpacing ? 1 : 0);
-		return -static_cast<int64>(Candidate.BlockWidth) * Candidate.BlockHeight * 16 + Bits;
-	}
-
-	// Index of the weighted pick among the candidates: one draw of the stream scaled to the total weight; the last candidate when the roll passes them all.
-	int32 WeightedIndex(const TArray<FPlacement>& Candidates, const TArray<FTileEntry>& Catalogue, FRandomStream& Stream)
-	{
-		double Total = 0.0;
-		for (const FPlacement& Candidate : Candidates)
-		{
-			Total += Catalogue[Candidate.TileIndex].Weight;
-		}
-		double Remaining = static_cast<double>(Stream.GetFraction()) * Total;
-		for (int32 Index = 0; Index < Candidates.Num(); ++Index)
-		{
-			const double Weight = Catalogue[Candidates[Index].TileIndex].Weight;
-			if (Remaining < Weight)
-			{
-				return Index;
-			}
-			Remaining -= Weight;
-		}
-		return Candidates.Num() - 1;
-	}
-
-	// Picks one candidate of the best priority group, ordered by asset path (ordinal), with a weighted draw. Candidates must not be empty.
-	FPlacement ChooseCandidate(const TArray<FPlacement>& Candidates, const TArray<FTileEntry>& Catalogue, const TArray<FPlacement>& Placements, FRandomStream& Stream)
-	{
-		TArray<int64> Keys;
-		Keys.Reserve(Candidates.Num());
-		int64 BestKey = 0;
-		for (int32 Index = 0; Index < Candidates.Num(); ++Index)
-		{
-			Keys.Add(PriorityKey(Candidates[Index], Catalogue, Placements));
-			if (Index == 0 || Keys[Index] < BestKey)
-			{
-				BestKey = Keys[Index];
-			}
-		}
-		TArray<FPlacement> Group;
-		for (int32 Index = 0; Index < Candidates.Num(); ++Index)
-		{
-			if (Keys[Index] == BestKey)
-			{
-				Group.Add(Candidates[Index]);
-			}
-		}
-		Algo::StableSort(Group, [&Catalogue](const FPlacement& A, const FPlacement& B)
-		{
-			return FCString::Strcmp(*Catalogue[A.TileIndex].AssetPath, *Catalogue[B.TileIndex].AssetPath) < 0;
-		});
-		return Group[WeightedIndex(Group, Catalogue, Stream)];
-	}
-
-	struct FResolution
-	{
-		TArray<FPlacement> Candidates;
-		bool bExact = false;
-		EStage Stage = EStage::DropDensity;
-	};
-
-	// Exact candidates of the cell; when there are none, the first relaxation stage of the legacy filter that has one.
-	FResolution ResolveCell(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, const TArray<uint8>& Covered, int32 MapWidth, int32 MapHeight, int32 X, int32 Y, const FTileTypes& Types)
-	{
-		FResolution Resolution;
-		Resolution.Candidates = CollectExactCandidates(Catalogue, Cells, Covered, MapWidth, MapHeight, X, Y, Types);
-		if (!Resolution.Candidates.IsEmpty())
-		{
-			Resolution.bExact = true;
-			return Resolution;
-		}
-		for (int32 StageIndex = 0; StageIndex < 3; ++StageIndex)
-		{
-			const EStage Stage = static_cast<EStage>(StageIndex);
-			Resolution.Candidates = CollectLegacyCandidates(Catalogue, Cells, Covered, MapWidth, MapHeight, X, Y, Stage, Types);
-			if (!Resolution.Candidates.IsEmpty())
-			{
-				Resolution.Stage = Stage;
-				break;
-			}
-		}
-		return Resolution;
-	}
-
-	// Replaces regular placements by multi-cell escape tiles while escape doors are missing.
-	void ReplaceForEscapes(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, int32 Missing, const FTileTypes& Types, TArray<FPlacement>& Placements, FRandomStream& Stream)
-	{
-		for (int32 Index = 0; Index < Placements.Num() && Missing > 0; ++Index)
-		{
-			const FPlacement Current = Placements[Index];
-			const FTileEntry& CurrentTile = Catalogue[Current.TileIndex];
-			if (CurrentTile.bEscape)
-			{
-				continue;
-			}
-			const FCellData& Anchor = Cells[Current.Y * MapWidth + Current.X];
-			TArray<FPlacement> Replacements;
-			for (int32 TileIndex = 0; TileIndex < Catalogue.Num(); ++TileIndex)
-			{
-				const FTileEntry& Tile = Catalogue[TileIndex];
-				if (!Tile.bEscape || Tile.Width * Tile.Height <= 1 || Tile.Type != CurrentTile.Type || Tile.Path != CurrentTile.Path || Tile.Number != CurrentTile.Number)
+				if (Tile.BasementType != 0 && !Tile.bEscape && IsInBank(Tile))
 				{
-					continue;
-				}
-				if (!CellMatchesDensity(Anchor.RawDensity, Tile.RawDensity) || !HasUsableWeight(Tile))
-				{
-					continue;
-				}
-				if (Tile.MaximumCount > 0 && CountPlacements(Placements, TileIndex) >= Tile.MaximumCount)
-				{
-					continue;
-				}
-				const FPlacement Candidate = MakePlacement(Catalogue, TileIndex, Current.X, Current.Y, Current.Flags);
-				if (Candidate.BlockWidth == Current.BlockWidth && Candidate.BlockHeight == Current.BlockHeight && EscapeCanSpawn(Cells, MapWidth, MapHeight, Candidate, Types))
-				{
-					Replacements.Add(Candidate);
+					BasementTypes.AddUnique(Tile.BasementType);
 				}
 			}
-			if (Replacements.IsEmpty())
+			FWeightedPicker Picker;
+			for (const int32 BasementType : BasementTypes)
 			{
-				continue;
+				for (int32 Index = 0; Index < Catalogue.Num(); ++Index)
+				{
+					if (Catalogue[Index].BasementType == BasementType && !Catalogue[Index].bEscape && IsInBank(Catalogue[Index]))
+					{
+						Picker.Add(Index, Catalogue[Index].Weight);
+					}
+				}
 			}
-			Algo::StableSort(Replacements, [&Catalogue](const FPlacement& A, const FPlacement& B)
+			while (!Layout.bBasement)
 			{
-				return FCString::Strcmp(*Catalogue[A.TileIndex].AssetPath, *Catalogue[B.TileIndex].AssetPath) < 0;
-			});
-			Placements[Index] = Replacements[WeightedIndex(Replacements, Catalogue, Stream)];
-			--Missing;
-		}
-	}
-
-	// Escape doors on Blocker cells. Existing holds the escape placements already made.
-	TArray<FPlacement> PlaceEscapeDoors(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const TArray<FPlacement>& Existing, int32 Count, const FTileTypes& Types, FRandomStream& Stream)
-	{
-		TArray<FPlacement> Result;
-		if (Count <= 0)
-		{
-			return Result;
-		}
-		TArray<int32> EscapeTiles;
-		for (int32 TileIndex = 0; TileIndex < Catalogue.Num(); ++TileIndex)
-		{
-			const FTileEntry& Tile = Catalogue[TileIndex];
-			if (Tile.bEscape && Tile.Width == 1 && Tile.Height == 1 && HasUsableWeight(Tile))
-			{
-				EscapeTiles.Add(TileIndex);
+				const int32 Position = Picker.Pick(SelectionStream);
+				if (Position == INDEX_NONE)
+				{
+					return;
+				}
+				Picker.SwitchOff(Position);
+				const int32 TileIndex = Picker.GetItem(Position);
+				// Lone cells first, so that a small tile does not take a cell of a larger building. The engine's sort is not stable, and the game uses the same one.
+				TArray<FIntPoint> Points = FindCells(Catalogue[TileIndex], Stream);
+				Points.Sort([this](const FIntPoint& A, const FIntPoint& B) { return CountEqualNeighbours(A) < CountEqualNeighbours(B); });
+				for (const FIntPoint& Point : Points)
+				{
+					if (Occupants[CellIndex(Point.X, Point.Y)] == INDEX_NONE && TryPlace(TileIndex, Point))
+					{
+						Layout.bBasement = true;
+						break;
+					}
+				}
 			}
 		}
-		EscapeTiles.Sort([&Catalogue](int32 A, int32 B)
-		{
-			return FCString::Strcmp(*Catalogue[A].AssetPath, *Catalogue[B].AssetPath) < 0;
-		});
 
-		TArray<FPlacement> Candidates;
-		for (int32 Y = 0; Y < MapHeight; ++Y)
+		static bool IsInBank(const FTileEntry& Tile) { return !Tile.bReplacement && Tile.Weight > 0.0; }
+
+		// Larger tiles come before smaller ones, place holders last.
+		static int32 GetPriority(const FTileEntry& Tile)
 		{
+			const int32 SizeBonus = Tile.Width > 1 || Tile.Height > 1 ? Tile.Width * Tile.Height * 10000 : 0;
+			return Tile.bPlaceHolder ? 0 : Tile.PriorityTier + SizeBonus;
+		}
+
+		void FillCells(int32 Seed)
+		{
+			TArray<FIntPoint> Order;
 			for (int32 X = 0; X < MapWidth; ++X)
 			{
-				const FCellData& Cell = Cells[Y * MapWidth + X];
-				int32 Flags = 0;
-				if (Cell.Type != Types.Blocker || !TryGetEscapeFlags(Cells, MapWidth, MapHeight, X, Y, Types, Flags))
+				for (int32 Y = 0; Y < MapHeight; ++Y)
 				{
-					continue;
+					Order.Add(FIntPoint(X, Y));
 				}
-				for (const int32 TileIndex : EscapeTiles)
+			}
+			FRandomStream OrderStream = MakeProceduralStream(Seed, CellOrderStream);
+			ShuffleArray(Order, OrderStream);
+			for (const FIntPoint& Point : Order)
+			{
+				const int32 Index = CellIndex(Point.X, Point.Y);
+				if (Cells[Index].bValid && Occupants[Index] == INDEX_NONE && !FillCell(Point))
 				{
-					const FTileEntry& Tile = Catalogue[TileIndex];
-					if ((Cell.Number == 0 || Tile.Number == 0 || Cell.Number == Tile.Number) && Cell.Path == Tile.Path && CellMatchesDensity(Cell.RawDensity, Tile.RawDensity))
+					Layout.UnresolvedCells.Add(Point);
+				}
+			}
+		}
+
+		bool FillCell(const FIntPoint& Point)
+		{
+			const FCellData& Cell = Cells[CellIndex(Point.X, Point.Y)];
+			TArray<int32> Tiles;
+			TArray<int32> Priorities;
+			for (int32 Index = 0; Index < Catalogue.Num(); ++Index)
+			{
+				const FTileEntry& Tile = Catalogue[Index];
+				if (!Tile.bEscape && IsInBank(Tile) && (Tile.Type == Cell.Type || (Cell.Type == Types.Any && IsCoveredByAny(Tile.Type))))
+				{
+					Tiles.Add(Index);
+					Priorities.AddUnique(GetPriority(Tile));
+				}
+			}
+			Priorities.Sort([](int32 A, int32 B) { return A > B; });
+			for (const int32 Priority : Priorities)
+			{
+				FWeightedPicker Picker;
+				for (const int32 Index : Tiles)
+				{
+					if (GetPriority(Catalogue[Index]) == Priority)
 					{
-						Candidates.Add(MakePlacement(Catalogue, TileIndex, X, Y, Flags));
+						Picker.Add(Index, Catalogue[Index].Weight);
 					}
 				}
-			}
-		}
-
-		// A door is not placed in the footprint of an existing door, within spacing of one, or past the tile's MaximumCount.
-		Candidates.RemoveAll([&Catalogue, &Existing](const FPlacement& Candidate)
-		{
-			const FTileEntry& CandidateTile = Catalogue[Candidate.TileIndex];
-			for (const FPlacement& Door : Existing)
-			{
-				const bool bInside = Candidate.X >= Door.X && Candidate.X < Door.X + Door.BlockWidth && Candidate.Y >= Door.Y && Candidate.Y < Door.Y + Door.BlockHeight;
-				const int32 Spacing = FMath::Max(Catalogue[Door.TileIndex].MinimumSpacing, CandidateTile.MinimumSpacing);
-				if (bInside || ChebyshevDistance(Candidate.X, Candidate.Y, Door.X, Door.Y) <= Spacing)
+				for (int32 Position = Picker.Pick(SelectionStream); Position != INDEX_NONE; Position = Picker.Pick(SelectionStream))
 				{
-					return true;
+					const int32 TileIndex = Picker.GetItem(Position);
+					if ((Catalogue[TileIndex].bPlaceHolder || PropertiesMatch(Cell, Catalogue[TileIndex])) && TryPlace(TileIndex, Point))
+					{
+						return true;
+					}
+					Picker.SwitchOff(Position);
 				}
 			}
-			return CandidateTile.MaximumCount > 0 && CountPlacements(Existing, Candidate.TileIndex) >= CandidateTile.MaximumCount;
-		});
-
-		while (Result.Num() < Count && Candidates.Num() > 0)
-		{
-			const FPlacement Selected = Candidates[WeightedIndex(Candidates, Catalogue, Stream)];
-			Result.Add(Selected);
-			const FTileEntry& SelectedTile = Catalogue[Selected.TileIndex];
-			Candidates.RemoveAll([&](const FPlacement& Candidate)
-			{
-				const FTileEntry& CandidateTile = Catalogue[Candidate.TileIndex];
-				if (ChebyshevDistance(Candidate.X, Candidate.Y, Selected.X, Selected.Y) <= FMath::Max(SelectedTile.MinimumSpacing, CandidateTile.MinimumSpacing))
-				{
-					return true;
-				}
-				return CandidateTile.MaximumCount > 0 && CountPlacements(Result, Candidate.TileIndex) + CountPlacements(Existing, Candidate.TileIndex) >= CandidateTile.MaximumCount;
-			});
+			return false;
 		}
-		return Result;
-	}
 
-	// One draw per turnable placement, in placement order: one of the four yaws. The layers of the tilemap give these cells no orientation.
-	void TurnFreeTiles(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, const FTileTypes& Types, TArray<FPlacement>& Placements, FRandomStream& Stream)
-	{
-		const int32 Turns[] = { 0, FlagHorizontal | FlagDiagonal, FlagHorizontal | FlagVertical, FlagVertical | FlagDiagonal };
-		for (FPlacement& Placement : Placements)
-		{
-			const FCellData& Cell = Cells[Placement.Y * MapWidth + Placement.X];
-			if (Placement.BlockWidth == 1 && Placement.BlockHeight == 1 && !Catalogue[Placement.TileIndex].bEscape && Cell.Type != Types.Blocker && (Cell.Path == PathNone || Cell.Path == PathCrossroads) && Cell.Flags == 0)
-			{
-				Placement.Flags = Turns[Stream.RandHelper(static_cast<int32>(UE_ARRAY_COUNT(Turns)))];
-			}
-		}
-	}
+		const TArray<FTileEntry>& Catalogue;
+		const TArray<FCellData>& Cells;
+		const int32 MapWidth;
+		const int32 MapHeight;
+		const FTileTypes Types;
+		FRandomStream SelectionStream;
+		FRandomStream OrientationStream;
+		TArray<int32> CellYaws;
+		TArray<int32> Occupants; // tile index per cell
+		TArray<int32> Counts;    // placements per tile
+		FTileLayout Layout;
+	};
 }
 
 	FRandomStream MakeProceduralStream(int32 Seed, int32 StreamIndex)
@@ -547,78 +602,8 @@ namespace
 		}
 	}
 
-	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 EscapeDoorCount, bool bTurnTiles)
+	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 ExitCount)
 	{
-		FTileLayout Layout;
-		TArray<FPlacement>& Placements = Layout.Placements;
-
-		// One stream for the regular picks and the escape replacements, in cell order.
-		FRandomStream TileStream = MakeProceduralStream(Seed, TileSelectionStream);
-		TArray<uint8> Covered;
-		Covered.SetNumZeroed(MapWidth * MapHeight);
-		for (int32 Y = 0; Y < MapHeight; ++Y)
-		{
-			for (int32 X = 0; X < MapWidth; ++X)
-			{
-				const int32 Index = Y * MapWidth + X;
-				if (!Cells[Index].bValid || Covered[Index])
-				{
-					continue;
-				}
-				const FResolution Resolution = ResolveCell(Catalogue, Cells, Covered, MapWidth, MapHeight, X, Y, Types);
-				if (Resolution.Candidates.IsEmpty())
-				{
-					Layout.UnresolvedCells.Add(FIntPoint(X, Y));
-					continue;
-				}
-				if (Resolution.bExact)
-				{
-					++Layout.ExactCount;
-				}
-				else
-				{
-					switch (Resolution.Stage)
-					{
-					case EStage::DropDensity: ++Layout.RelaxedDropDensity; break;
-					case EStage::DropPath: ++Layout.RelaxedDropPath; break;
-					case EStage::TypeNumber: ++Layout.RelaxedTypeNumber; break;
-					}
-				}
-
-				const FPlacement Placement = ChooseCandidate(Resolution.Candidates, Catalogue, Placements, TileStream);
-				for (int32 DY = 0; DY < Placement.BlockHeight; ++DY)
-				{
-					for (int32 DX = 0; DX < Placement.BlockWidth; ++DX)
-					{
-						Covered[(Y + DY) * MapWidth + (X + DX)] = 1;
-					}
-				}
-				Layout.CoveredCount += Placement.BlockWidth * Placement.BlockHeight;
-				Placements.Add(Placement);
-			}
-		}
-
-		// Escape doors: replacements of regular placements, then the remaining doors on Blocker cells with their own stream.
-		auto IsEscape = [&Catalogue](const FPlacement& Placement) { return Catalogue[Placement.TileIndex].bEscape; };
-		ReplaceForEscapes(Catalogue, Cells, MapWidth, MapHeight, FMath::Max(0, EscapeDoorCount - Placements.FilterByPredicate(IsEscape).Num()), Types, Placements, TileStream);
-
-		const TArray<FPlacement> ExistingEscapes = Placements.FilterByPredicate(IsEscape);
-		FRandomStream EscapeStream = MakeProceduralStream(Seed, TileSelectionStream);
-		const TArray<FPlacement> Doors = PlaceEscapeDoors(Catalogue, Cells, MapWidth, MapHeight, ExistingEscapes, FMath::Max(0, EscapeDoorCount - ExistingEscapes.Num()), Types, EscapeStream);
-		for (const FPlacement& Door : Doors)
-		{
-			const int32 Index = Placements.IndexOfByPredicate([&Door](const FPlacement& Placement) { return Placement.X == Door.X && Placement.Y == Door.Y && Placement.BlockWidth == 1 && Placement.BlockHeight == 1; });
-			if (Index != INDEX_NONE)
-			{
-				Placements[Index] = Door;
-			}
-		}
-
-		if (bTurnTiles)
-		{
-			FRandomStream RotationStream = MakeProceduralStream(Seed, TileRotationStream);
-			TurnFreeTiles(Catalogue, Cells, MapWidth, Types, Placements, RotationStream);
-		}
-		return Layout;
+		return FTileLayoutBuilder(Catalogue, Cells, MapWidth, MapHeight, Types, Seed).Build(Seed, ExitCount);
 	}
 }

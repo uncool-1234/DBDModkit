@@ -1,4 +1,4 @@
-// Partly derived from CUE4Parse (Apache License, Version 2.0): see THIRD_PARTY_NOTICES.md in the plugin folder.
+// The stream initialization is derived from CUE4Parse (Apache License, Version 2.0): see THIRD_PARTY_NOTICES.md in the plugin folder.
 
 #pragma once
 
@@ -15,10 +15,17 @@ namespace ProceduralLayout
 	constexpr int32 PathNone = 0;
 	constexpr int32 PathCrossroads = 4;
 
-	// Stream index of the tile selection in DBD's layout code. A stream of index i starts after i * 200 advances of the seed.
+	constexpr int32 PathStraight = 1;
+	constexpr int32 PathOrientationOnly = 6;
+	constexpr int32 PathUnspecified = 7;
+
+	// Streams of the game's tile layout. A stream of index i starts after i * 200 advances of the seed.
+	constexpr int32 CellOrderStream = 2;
+	constexpr int32 PathTurnStream = 3;
 	constexpr int32 TileSelectionStream = 4;
-	// Stream of the turns of single tiles without a path or with crossroads. The generator's own: no pass of CUE4Parse's list draws from it.
-	constexpr int32 TileRotationStream = 100;
+	constexpr int32 TileOrientationStream = 6;
+	constexpr int32 ExitStream = 8;
+	constexpr int32 BasementCellStream = 9;
 
 	// Paper2D flip flags as the game indexes them: horizontal 4, vertical 2, diagonal 1.
 	constexpr int32 FlagDiagonal = 1;
@@ -29,7 +36,8 @@ namespace ProceduralLayout
 	struct FTileTypes
 	{
 		int32 Blocker = TileTypeNone;
-		int32 Any = TileTypeNone;
+		int32 Any = TileTypeNone; // matches the types from itself to Signature
+		int32 Signature = TileTypeNone;
 		int32 Building = TileTypeNone;
 	};
 
@@ -38,7 +46,6 @@ namespace ProceduralLayout
 		bool bValid = false;
 		int32 Type = 0;
 		int32 Number = 0;
-		int32 Density = 0;    // 0 when Unspecified or Empty; used by the relaxation stages
 		int32 RawDensity = 0; // jmap value of the Types layer tile, 0 when the cell has none
 		int32 Path = 0;       // EPathType value, 0 when none
 		int32 Flags = 0;      // flip flags of the Base tile, overwritten by the Paths tile when the cell has a path
@@ -50,19 +57,25 @@ namespace ProceduralLayout
 	{
 		UClass* Class = nullptr;
 		FString Name;
-		FString AssetPath;
+		FString PackagePath;
 		int32 Type = 0;
 		int32 Number = 0;
-		int32 Density = 0;    // 0 when Unspecified or Empty; used by the relaxation stages
 		int32 RawDensity = 0; // jmap value
 		int32 Path = 0;
 		int32 Width = 1;
 		int32 Height = 1;
 		int32 MaximumCount = 0;
 		int32 MinimumSpacing = 0;
+		int32 MaximumSpacing = 0;   // a further tile of the class lies at most this many cells between it and another one, 0 when free
+		bool bTypeSpacing = false;     // spacing counts every tile of the same type instead of the same class
+		bool bDiagonalSpacing = false; // spacing is a radius instead of a square
+		int32 PriorityTier = 10;
+		int32 BasementType = 0;     // EBasementType value, 0 when the tile holds no basement
 		double Weight = 1.0;
 		bool bReplacement = false;
-		bool bEscape = false;
+		bool bPlaceHolder = false;  // fits every cell of its type and comes after all other tiles
+		bool bEscape = false;       // derives from EscapeTile: placed as an exit only
+		bool bExitDoor = false;     // lists EscapeDoor among its escape types
 	};
 
 	// A tile at an anchor cell with flags. The footprint is the tile's size, swapped when the diagonal flag is set.
@@ -78,13 +91,12 @@ namespace ProceduralLayout
 
 	struct FTileLayout
 	{
-		TArray<FPlacement> Placements;
+		TArray<FPlacement> Placements; // in the game's order: exits, basement tile, the other cells shuffled
 		TArray<FIntPoint> UnresolvedCells;
 		int32 CoveredCount = 0;
-		int32 ExactCount = 0;
-		int32 RelaxedDropDensity = 0;
-		int32 RelaxedDropPath = 0;
-		int32 RelaxedTypeNumber = 0;
+		int32 ExitCount = 0;
+		int32 PlaceHolderCount = 0;
+		bool bBasement = false;
 	};
 
 	// Stream of the game's layout code: the seed advanced StreamIndex * 200 times (DBD's stream initialization).
@@ -99,7 +111,6 @@ namespace ProceduralLayout
 		return FVector2D(CellOrigin.X + (X + (BlockWidth - 1) * 0.5) * TileSize.X, CellOrigin.Y + (Y + (BlockHeight - 1) * 0.5) * TileSize.Y);
 	}
 
-	// Lays out all cells, then the escape doors. Catalogue is sorted by asset path (ordinal).
-	// bTurnTiles gives a random quarter turn to each 1x1 tile that is no escape tile, on a cell without flags, without path or with Crossroads, that is not a Blocker.
-	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 EscapeDoorCount, bool bTurnTiles = true);
+	// Tile layout of the game for a seed: exits, the tile that holds the basement, then every free cell in shuffled order. Catalogue is sorted by package path without case.
+	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 ExitCount);
 }
