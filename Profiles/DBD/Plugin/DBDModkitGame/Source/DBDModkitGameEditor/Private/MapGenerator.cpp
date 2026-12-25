@@ -56,7 +56,7 @@ namespace
 	const TCHAR* MapsTableName = TEXT("ProceduralMaps");
 	const TCHAR* GenerationDataPackage = TEXT("/Game/ProceduralLevelGeneration/ProceduralGenerationData");
 	const TCHAR* LevelGeneratorClassPath = TEXT("/Game/ProceduralLevelGeneration/LevelGenerator.LevelGenerator_C");
-	const TCHAR* ExitElementFolder = TEXT("/Interactable/Escape/");
+	const TCHAR* ExitGateClassPath = TEXT("/Script/DeadByDaylight.EscapeDoor");
 	const TCHAR* GeneratorClassPath = TEXT("/Game/Blueprints/GameplayElements/Interactable/Generator/GeneratorStandard.GeneratorStandard_C");
 	const TCHAR* GeneratorNoPoleClassPath = TEXT("/Game/Blueprints/GameplayElements/Interactable/Generator/GeneratorNoPole.GeneratorNoPole_C");
 
@@ -835,13 +835,6 @@ namespace
 		Input.GeneratorNoPoleClass = GeneratorNoPoleClassPath;
 	}
 
-	// Exit gate elements live under Interactable/Escape and have "Escape" in their name; hatches and blockers share the folder.
-	bool IsExitGateElement(const FString& ClassPath)
-	{
-		const FString Name = FPackageName::ObjectPathToObjectName(ClassPath);
-		return ClassPath.Contains(ExitElementFolder) && Name.Contains(TEXT("Escape")) && !Name.Contains(TEXT("Blocker"));
-	}
-
 	struct FElementStats
 	{
 		int32 Spawned = 0;
@@ -955,14 +948,21 @@ namespace
 			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: element %s target=%d spawners=%d spawned=%d short=%d"), *Pass.Name, Pass.Target, Pass.Candidates, Pass.Placed, FMath::Max(0, Pass.Target - Pass.Placed));
 		}
 
+		const UClass* ExitGateClass = LoadObject<UClass>(nullptr, ExitGateClassPath);
+		if (!ExitGateClass)
+		{
+			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: %s not found, exit gates are not counted"), ExitGateClassPath);
+		}
 		TMap<FString, int32> Numbers;
 		for (const FActorPlacement& Placement : Layout.Actors)
 		{
-			const FString Category = IsExitGateElement(Placement.ClassPath) ? FString(TEXT("ExitGate")) : Placement.Category;
+			UClass* ElementClass = Reader.FindClass(Placement.ClassPath);
+			const bool bExitGate = ElementClass && ExitGateClass && ElementClass->IsChildOf(ExitGateClass);
+			const FString Category = bExitGate ? FString(TEXT("ExitGate")) : Placement.Category;
 			int32& Number = Numbers.FindOrAdd(Category);
 			FActorSpawnParameters SpawnParameters;
 			SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-			AActor* Actor = World->SpawnActor<AActor>(Reader.FindClass(Placement.ClassPath), Placement.Transform, SpawnParameters);
+			AActor* Actor = World->SpawnActor<AActor>(ElementClass, Placement.Transform, SpawnParameters);
 			if (!Actor)
 			{
 				UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: spawning element %s (%s) failed"), *Placement.Name, *Placement.ClassPath);

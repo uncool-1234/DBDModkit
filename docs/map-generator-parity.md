@@ -31,8 +31,7 @@ In the order of expected use.
 6. **Player count in the window.** Only the console command takes `Players=<n>`; the window generates for five.
 7. **Theme spawners** are visited in the game's object table order, which is not known. Needs a dump of a map that has them.
 8. **Generator class.** The rule (`ObjectSpawnModifier` of the spawn point) comes from the matches, 17 of 17; the place in the game's code is not found.
-9. **Exit gate count of the log.** `exitGates=` is 0 on `LM_Liminal` although both gates (`BP_Waf_Escape01`) are placed: the count and the folder go by the asset path of the base game's gates.
-10. **Coverage.** Rules no compared match exercises (the fallback, adding pallets or hooks below the minimum, chest weights below 1) are read from the code only.
+9. **Coverage.** Rules no compared match exercises (the fallback, adding pallets or hooks below the minimum, chest weights below 1) are read from the code only.
 
 Dumps that would help most: an outdoor map with four survivors that has not been compared (edge objects and a blind test), a second indoor map such as `Qat_Lab` or `Fin_Hideout`, a map of `Eng_Street`, a match as host, and a match with a known offering.
 

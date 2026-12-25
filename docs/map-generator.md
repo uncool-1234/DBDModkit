@@ -134,7 +134,7 @@ An object with a tag other than `BorderObject` and `NoSpawnOutside`, such as `Do
 
 ### Notes
 
-- Exit gates are content of the escape tiles; elements that are escape Blueprints under `Interactable/Escape` get the category `ExitGate`.
+- Exit gates are content of the escape tiles; elements whose class is a child of `/Script/DeadByDaylight.EscapeDoor` get the category `ExitGate` (label, folder and `exitGates=` of the summary line). The hatch and the escape blockers have other native classes and do not count.
 - Survivor, killer and item spawn points spawn nothing.
 - A pass without its data places nothing and is logged; the map is still saved.
 
