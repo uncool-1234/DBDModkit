@@ -79,4 +79,4 @@ To place your own asset at a game asset's path (for example a material instance 
 
 ## License
 
-MIT ([LICENSE](LICENSE)). The engine fork is under the Unreal Engine EULA; Suzie and oatmealf have their own MIT licenses.
+MIT ([LICENSE](LICENSE)). Parts of the game plugin's Map Generator are ported from CUE4Parse under the Apache License 2.0 ([THIRD_PARTY_NOTICES.md](Profiles/DBD/Plugin/DBDModkitGame/THIRD_PARTY_NOTICES.md)). The engine fork is under the Unreal Engine EULA; Suzie and oatmealf have their own MIT licenses.
