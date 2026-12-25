@@ -26,8 +26,8 @@ All game data comes from the mounted containers through the asset registry and r
 - Blueprint scripts: the sides of a border tile, the spawners of a randomizer and the reactions of a tile to a generator are assigned in Blueprint functions (`UserConstructionScript`, `OnSetSpawnObject`). The reader parses their bytecode; it does not run it.
 - `ProceduralGenerationData`: `QuadrantSpawnTypeProperties`, `QuadrantSpawnCategories`, `ElementsPopulation`, `ManagedElementsPopulation`, and the curve `SurvivorItemPopulationProbability` (chest count).
 - `ProceduralMaps`: the row named like the tilemap, from any root, overrides counts and distances of hooks (`Hook...`) and pallets (`BookShelves...`) and the counts of living world objects; `-1` means no override.
-- `LevelGenerator` defaults: `MinProximityBetweenGenerators`, `...Chests`, `...Totems`, `...Hatches`, `SmallMeatLockerMinProximityFromKillerLair`, `FactorToAdjustToWhenOutOfProximity`, `HeightAmplifier`, `HeightAmplifierActivationHeight`, `QuadTileWeightRateOfDecay`. Distances are in tiles.
-- `GameTypeModifierDefaults`: `EscapeDoorCount`, `GeneratorCount` (a negative value gives 7), `EscapeHatchCount`, `InGameChestCountModifier`.
+- `LevelGenerator` defaults: `MinProximityBetweenGenerators`, `...Chests`, `...Totems`, `...Hatches`, `SmallMeatLockerMinProximityFromKillerLair`, `FactorToAdjustToWhenOutOfProximity`, `HeightAmplifier`, `HeightAmplifierActivationHeight`, `ExtraGeneratorCount`, `QuadTileWeightRateOfDecay`. Distances are in tiles.
+- `GameTypeModifierDefaults`: `EscapeDoorCount`, `GeneratorCount` (0 or below derives the number from the players), `MaxSurvivorsToStartMatch`, `MaxKillersToStartMatch`, `EscapeHatchCount`, `InGameChestCountModifier`.
 
 ## Tile selection
 
@@ -57,20 +57,49 @@ Orientation (stream 6): a tile larger than one cell draws one of the blocks that
 
 ## Pieces and elements
 
-Everything after the tiles is laid out as data first (`ProceduralElementLayout`, no engine objects) and spawned afterwards. The order of the passes, the random draws and the rules are those of CUE4Parse's `ProceduralMaps` code, except where this page says otherwise. Actors are labelled `<Category>_<n>` in the folder `Elements/<Category>`. `NoElements` (or the window check box) skips all of it and leaves the bare tiles.
+Everything after the tiles is laid out as data first (`ProceduralElementLayout`, no engine objects) and spawned afterwards. Randomizers, generators, hooks, pallets, totems, chests, the hatch, tile lights and living world objects are selected by the game's rules ([Selection](#selection)); the other passes follow CUE4Parse's `ProceduralMaps` code, except where this page says otherwise. `FElementLayoutInput::bCue4ParseRules` switches every pass to CUE4Parse's rules; it is off and serves the offline comparison. Actors are labelled `<Category>_<n>` in the folder `Elements/<Category>`. `NoElements` (or the window check box) skips all of it and leaves the bare tiles.
 
-A pass draws from `MakeProceduralStream(Seed, <index>)`. The indices are CUE4Parse's: quadrant pieces 7, chest count 11, hatch 15, basement 16, choice of an element's class 20, a population of type `t` 21 + `t` (`EGameplayElementType`), edge objects 59, generators 0. CUE4Parse states that this list is guessed and that its generator selection is not the game's: the match rules decide there.
+A pass draws from `MakeProceduralStream(Seed, <index>)`. The game's indices are: tile seeds 5, chest count 11, hatch 15, a population of type `t` 21 + `t` (`EGameplayElementType`), spawn points of type `t` 46 + `t` (`ETileSpawnPointType`, generators 51). Quadrant pieces 7, the choice of an element's class 20 and edge objects 59 are CUE4Parse's; CUE4Parse states that its list is guessed.
 
 1. Border sides: a border tile's spawner for a side is active when the neighbour cell on that side, turned with the tile, is a Blocker. Inactive sides stay empty.
 2. Variations: on a cell with a tag, the `ActorVariationSpawner` components use the first class of that tag; without a tag or a match, the component's default class.
 3. Quadrant pieces: the paths around a grid vertex enclose a square, a 2x1 or 1x2 rectangle or an L shape. The tile at the corner names a category (`QCT_*` tag) and the shape a pool; a piece is chosen by weight, and its weight is multiplied by `QuadTileWeightRateOfDecay` after each use. The yaw follows the long axis, then the sixth layer.
-4. Basement: one `MeatLocker_Big` spawner of a tile or piece. `Basement_Attachments` use the activated element on its host and the deactivated one elsewhere.
-5. Randomizers: a randomizer activates a random number of its spawners and can give each its own elements. Generic spawners spawn at once (category `Randomized`), the others keep the result for their own pass.
-6. Populations, over the spawners of all tiles, pieces and the Blueprints nested in them: totems, hooks (`MeatLocker_Small`) and pallets (`Bookshelves`), chests (`Searchable`), breakable walls (all active ones), generators, hatch. A spawner is drawn by weight within the highest priority tier. Each chosen spawner lowers the weight of the ones near it, the basement lowers the weight of nearby hooks, and hooks, pallets and generators keep a minimum distance; when that leaves fewer than the minimum, the farthest ones are added.
+4. Basement: on the tile the tile layout chose for it, at the tile's first `MeatLocker_Big` spawner with an element. The other `MeatLocker_Big` spawners put their deactivated element (a floor or a cap) in place. `Basement_Attachments` use the activated element on the basement's tile and the deactivated one elsewhere.
+5. Randomizers: a randomizer activates a random number of its spawners and can give each its own elements. Every tile has its own stream: its seed is the state of stream 5 after as many draws as tiles were placed before it. The tile's construction script draws from it first, then each randomizer its number and its spawners. A randomizer without spawners draws nothing. Generic spawners spawn at once (category `Randomized`), the others keep the result for their own pass. Quadrant pieces use stream 20.
+6. Populations: see [Selection](#selection).
 7. Edge objects: all active spawners in random order, highest tier first, each only when its collision overlaps nothing outside its own tile.
 8. Generator rules: a tile that reacts to a generator at a tagged point spawns the matching wall, or loses the door of a point without one.
-9. Other element types (living world objects, tile lights, and types the reference has no pass for): a random count within the type's range in the game data, else every spawner that is active by default. This pass is the generator's own.
+9. Other element types (theme spawners and types without a population): a random count within the type's range in the game data, else every spawner that is active by default. This pass is the generator's own.
 10. Content: every active generic spawner in the placed Blueprints, at any depth, spawns one of its elements by weight. A spawner's `Visualization` is an editor preview (often a `BP_Editor_*` stand-in) and is not used in any pass, so a spawner without elements spawns nothing. CUE4Parse draws the preview class first. Elements under a `SpecialEvents` folder are left out.
+
+### Selection
+
+Candidates of a type are the spawners (for generators the `InteractableObject` spawn points) that are components of a tile or a quadrant piece and have a weight above 0. They are sorted by component name followed by actor name, without case; of two tiles of a class, the one placed later comes first. Spawners of Blueprints nested in a tile take no part: they spawn when they are active by default.
+
+- Draw: only the candidates of the highest `SpawnPriorityTier` that still has a weight take part. The fraction (at least 1e-6) times the sum of their weights is walked through the list. Weights are limited to 1e-6 .. 1e6. A drawn candidate has the weight 0 from then on.
+- Distance: after each choice, the weight of every influenceable candidate of the type is multiplied by a factor. With `d` the squared distance in tiles, it is `FactorToAdjustToWhenOutOfProximity` below the squared minimum distance and `d / map width` beyond it, limited to 0.01 .. 1. A height difference above `HeightAmplifierActivationHeight` counts `HeightAmplifier` times.
+- Fallback: when no weight is left, hatch, chests, totems and generators take the candidate of the highest tier that is farthest from the chosen ones.
+
+The types, in the game's order:
+
+| Type | Number | Distance |
+|---|---|---|
+| Hatch | `EscapeHatchCount` | `MinProximityBetweenHatches` |
+| Chests | curve value at the fraction of stream 11 plus `InGameChestCountModifier`; the first chest and the others are two populations | `MinProximityBetweenChests` |
+| Pallets, hooks | the sum of `Cost` stays within the maximum; drawing goes on until no weight is left | `MinDistance` of the population, also a hard limit between a candidate and the chosen influencers |
+| Generators | `GeneratorCount` when above 0, else players + `ExtraGeneratorCount` - `MaxKillersToStartMatch` | `MinProximityBetweenGenerators` |
+| Totems | random within the range | `MinProximityBetweenTotems` |
+| Tile lights, living world objects, void spawners | random within the range | 0 |
+
+- The range of a type draws one fraction even when minimum and maximum are equal; each chest population does so too.
+- Pallets and hooks: a drawn candidate that is inactive (its randomizer did not pick it), too expensive or too near is dropped. Below the minimum, the dropped active ones are added, highest tier first and then farthest from the chosen ones. Before the hooks, the basement counts as a chosen hook at `SmallMeatLockerMinProximityFromKillerLair`; its position is 330, 210, 20 units from its spawner, turned with it.
+- Players are the survivors and the killer, from 1 to `MaxSurvivorsToStartMatch` + `MaxKillersToStartMatch`. `FElementLayoutInput::PlayerCount` is 5, a full trial, which gives 7 generators; a match with fewer survivors has fewer.
+- A `TileSpawnPointSelector` keeps one of the spawn points it lists and sets the weight of the others to 0. The game's draw does not stop at the hit, so with equal weights the last point in component order stays. The layout applies `FClassTemplate::PointSelectors`; the class reader does not fill them, so every listed point stays a candidate.
+- Breakable walls: every active one.
+- A chosen spawner without a usable element gets the class of its population, else its first element. The replacements of a theme (`SubstitutionElements`, for example the hooks of `Ion`) are not applied.
+- Spawners of these types with the weight 0 spawn when they are active, inactive ones spawn their deactivated element.
+
+### Notes
 
 - Generators use `GeneratorNoPole` at points whose preview is a generator without pole, else `GeneratorStandard`.
 - Exit gates are content of the escape tiles; elements that are escape Blueprints under `Interactable/Escape` get the category `ExitGate`.
