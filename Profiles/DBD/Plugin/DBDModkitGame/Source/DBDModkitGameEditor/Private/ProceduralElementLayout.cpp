@@ -1127,7 +1127,7 @@ namespace
 					FHostState Piece;
 					Piece.Name = FString::Printf(TEXT("Quadrant_%d_%d_%d"), Quadrant.X, Quadrant.Y, Quadrant.Corner);
 					Piece.ClassPath = ClassPath;
-					const FTransform SpawnTransform = GetSpawnTransform(ClassPath, OrientRoom(Spawner.Transform * Layout.Hosts[TileIndex].Transform, Quadrant));
+					const FTransform SpawnTransform = GetSpawnTransform(ClassPath, OrientRoom(Spawner.GetPlace(Layout.Hosts[TileIndex].Transform), Quadrant));
 					Piece.Transform = GetActorTransform(ClassPath, SpawnTransform);
 					// The piece gets the state of its spawner's stream after the choice of the element.
 					FRandomStream PieceStream = MakeChildStream(PieceSeeds);
@@ -1246,7 +1246,7 @@ namespace
 					}
 					FSpawnPoint& Point = Candidates.AddDefaulted_GetRef();
 					Point.Component = &Component;
-					Point.Transform = Component.Transform * Hosts[Index].Transform;
+					Point.Transform = Component.GetPlace(Hosts[Index].Transform);
 					Point.Host = Index;
 				}
 			}
@@ -1292,7 +1292,7 @@ namespace
 					const bool bBasementHost = Selected.Num() > 0 && Selected[0]->Host == Index;
 					const FString ClassPath = SelectClass(bBasementHost ? Component.Activated : Component.Deactivated, FString(), ElementStream);
 					const FString Name = Hosts[Index].Name + TEXT("_") + Component.Variable;
-					const FTransform Transform = Component.Transform * Hosts[Index].Transform;
+					const FTransform Transform = Component.GetPlace(Hosts[Index].Transform);
 					if (AddActor(TEXT("Basement_Attachments"), Name, ClassPath, Transform))
 					{
 						Hosts.Add({ Name, ClassPath, Transform, Index, nullptr });
@@ -1384,7 +1384,7 @@ namespace
 						{
 							FSpawnPoint& Point = Points.AddDefaulted_GetRef();
 							Point.Component = Spawner;
-							Point.Transform = Spawner->Transform * Host.Transform;
+							Point.Transform = Spawner->GetPlace(Host.Transform);
 						}
 					}
 					// A script can name a spawner twice: it is drawn once, but both entries count towards the population and take a content list.
@@ -1428,7 +1428,7 @@ namespace
 				{
 					const FString ClassPath = SelectClass(*Content.Value.Elements, FString(), Stream);
 					const FString Name = Host.Name + TEXT("_") + Content.Key;
-					const FTransform Transform = Content.Value.Component->Transform * Host.Transform;
+					const FTransform Transform = Content.Value.Component->GetPlace(Host.Transform);
 					if (AddActor(TEXT("Randomized"), Name, ClassPath, Transform))
 					{
 						Hosts.Add({ Name, ClassPath, Transform, HostIndex, nullptr });
@@ -1501,7 +1501,7 @@ namespace
 			for (const FTemplateComponent& Component : Class->Components)
 			{
 				const bool* Override = State ? State->Activation.Find(Component.Variable) : nullptr;
-				const FTransform ComponentTransform = Component.Transform * Transform;
+				const FTransform ComponentTransform = Component.GetPlace(Transform);
 				const FString ComponentName = Name + TEXT("_") + Component.Variable;
 				if (Override && !*Override)
 				{
@@ -2143,7 +2143,7 @@ namespace
 				{
 					LairName = State.Name + TEXT("_") + Spawner->Variable;
 					LairClass = Element->ClassPath;
-					const FTransform SpawnerTransform = Spawner->Transform * State.Transform;
+					const FTransform SpawnerTransform = Spawner->GetPlace(State.Transform);
 					LairTransform = GetSpawnTransform(LairClass, SpawnerTransform);
 					SpentSpawners.Add(LairName);
 					BasementLocation = SpawnerTransform.GetLocation() + SpawnerTransform.GetRotation().RotateVector(FVector(330.0, 210.0, 20.0));
@@ -2260,7 +2260,7 @@ namespace
 					const TArray<FWeightedClass>* const* Elements = Host.State->Elements.Find(Component.Variable);
 					FSpawnPoint& Point = SpawnPoints.AddDefaulted_GetRef();
 					Point.Component = &Component;
-					Point.Transform = Component.Transform * Host.Transform;
+					Point.Transform = Component.GetPlace(Host.Transform);
 					Point.bActive = Override ? *Override : Component.Kind != EComponentKind::Spawner || Component.bActivatedByDefault;
 					Point.Elements = Elements ? *Elements : nullptr;
 					Point.bLostRandomizer = Override && !*Override;
@@ -2293,7 +2293,7 @@ namespace
 					{
 						continue;
 					}
-					const FVector Location = (Spawner.Transform * State.Transform).GetLocation();
+					const FVector Location = Spawner.GetPlace(State.Transform).GetLocation();
 					const int32 SideX = Tile.X + (Location.X > Centre.X ? 1 : -1);
 					const int32 SideY = Tile.Y + (Location.Y > Centre.Y ? 1 : -1);
 					if (IsOutside(SideX, Tile.Y) && IsOutside(Tile.X, SideY) && IsOutside(SideX, SideY))
@@ -2320,6 +2320,7 @@ namespace
 			FString ClassPath;
 			FTransform Transform; // of the actor
 			int32 Owner = INDEX_NONE; // host whose spawner placed it; none for actors nested deeper
+			bool bBorderObject = false; // the builder gave it the tag BorderObject
 		};
 
 		// Spawner the game leaves for a pass after the edge objects.
@@ -2332,7 +2333,7 @@ namespace
 		};
 
 		// One spawner by the game's rules: the actor it places draws from a stream of its own, and so does everything nested in it.
-		void SpawnFrom(const FTemplateComponent& Spawner, const FString& Name, const FTransform& ActorTransform, bool bActive, const TArray<FWeightedClass>* Elements, int32 Host, FRandomStream& Parent, int32 Depth)
+		void SpawnFrom(const FTemplateComponent& Spawner, const FString& Name, const FTransform& ActorTransform, bool bActive, const TArray<FWeightedClass>* Elements, int32 Host, FRandomStream& Parent, int32 Depth, bool bBorderObject = true)
 		{
 			const TArray<FWeightedClass>& List = Elements ? *Elements : bActive ? Spawner.Activated : Spawner.Deactivated;
 			if (Spawner.Type == EElement::ThemeSpawner)
@@ -2346,18 +2347,21 @@ namespace
 			}
 			FRandomStream Stream = MakeChildStream(Parent);
 			const FString ClassPath = PickElement(List, Stream);
-			const FTransform Transform = GetSpawnTransform(ClassPath, Spawner.Transform * ActorTransform);
+			const FTransform Transform = GetSpawnTransform(ClassPath, Spawner.GetPlace(ActorTransform));
 			if (ClassPath.IsEmpty() || IsEventAsset(ClassPath) || !AddActor(GetElementName(Spawner.Type), Name, ClassPath, Transform))
 			{
 				return;
 			}
 			const FTransform Actor = GetActorTransform(ClassPath, Transform);
-			PlacedActors.Add({ ClassPath, Actor, Host });
-			SpawnContentOf(ClassPath, Name, Actor, Stream, Depth + 1);
+			// The game spawns exit gates before the content, without the tag it gives all other content.
+			const FClassTemplate* Class = Classes.Find(ClassPath);
+			const bool bTagged = bBorderObject && !(Class && Class->bExitGate);
+			PlacedActors.Add({ ClassPath, Actor, Host, bTagged });
+			SpawnContentOf(ClassPath, Name, Actor, Stream, Depth + 1, bTagged);
 		}
 
 		// The spawners of an actor a spawner placed, in construction order. Its randomizers draw before them.
-		void SpawnContentOf(const FString& ClassPath, const FString& Name, const FTransform& Transform, FRandomStream& Stream, int32 Depth)
+		void SpawnContentOf(const FString& ClassPath, const FString& Name, const FTransform& Transform, FRandomStream& Stream, int32 Depth, bool bBorderObject = true)
 		{
 			const FClassTemplate* Class = Classes.Find(ClassPath);
 			if (!Class)
@@ -2385,7 +2389,7 @@ namespace
 				{
 					const bool* Override = State.Activation.Find(Component.Variable);
 					const TArray<FWeightedClass>* const* Elements = State.Elements.Find(Component.Variable);
-					SpawnFrom(Component, Name + TEXT("_") + Component.Variable, Transform, Override ? *Override : Component.bActivatedByDefault, Elements ? *Elements : nullptr, INDEX_NONE, Stream, Depth);
+					SpawnFrom(Component, Name + TEXT("_") + Component.Variable, Transform, Override ? *Override : Component.bActivatedByDefault, Elements ? *Elements : nullptr, INDEX_NONE, Stream, Depth, bBorderObject);
 				}
 			}
 			PlaceVariations(*Class, Name, Transform, nullptr, Depth);
@@ -2399,7 +2403,7 @@ namespace
 				const FString* Variation = State ? State->Variations.Find(Component.Variable) : nullptr;
 				const bool* Override = State ? State->Activation.Find(Component.Variable) : nullptr;
 				const FString ComponentName = Name + TEXT("_") + Component.Variable;
-				const FTransform ComponentTransform = Component.Transform * Transform;
+				const FTransform ComponentTransform = Component.GetPlace(Transform);
 				if (Component.Kind == EComponentKind::ChildActor && !Variation)
 				{
 					const FClassTemplate* Child = Depth < MaxClassDepth && !(Override && !*Override) ? Classes.Find(Component.ChildClass) : nullptr;
@@ -2426,7 +2430,7 @@ namespace
 				FRandomStream Seeds = MakeStream(Input.Seed, ERandomStream::BasementContent);
 				FRandomStream Stream(static_cast<int32>(static_cast<uint32>(Seeds.GetCurrentSeed()) + 1u));
 				const FTransform Transform = GetActorTransform(LairClass, LairTransform);
-				PlacedActors.Add({ LairClass, Transform, INDEX_NONE });
+				PlacedActors.Add({ LairClass, Transform, INDEX_NONE, false });
 				SpawnContentOf(LairClass, TEXT("Basement"), Transform, Stream, 0);
 			}
 			AddPass(TEXT("Basement"), 1, bHasBasement ? 1 : 0, bHasBasement ? 1 : 0);
@@ -2475,7 +2479,7 @@ namespace
 				Stream.GetUnsignedInt();
 				FRandomStream Child = MakeChildStream(Stream);
 				const FString ClassPath = PickElement(Late.Elements->IsEmpty() ? Late.Component->Activated : *Late.Elements, Child);
-				Placed += !ClassPath.IsEmpty() && AddActor(GetElementName(Late.Component->Type), Late.Name, ClassPath, Late.Component->Transform * Late.Transform) ? 1 : 0;
+				Placed += !ClassPath.IsEmpty() && AddActor(GetElementName(Late.Component->Type), Late.Name, ClassPath, Late.Component->GetPlace(Late.Transform)) ? 1 : 0;
 			}
 			if (Count > 0)
 			{
@@ -2492,16 +2496,14 @@ namespace
 			TArray<FBox> Bounds;
 		};
 
-		// Collision of the built map an edge object must not touch: a turned box.
+		// Collision of the built map an edge object must not touch, in the world.
 		struct FEdgeObstacle
 		{
-			FVector Centre;
-			FVector Extent;
-			FVector Axes[3];
-			FBox Bounds;
+			TArray<FQueryShape> Shapes;
+			FBox Bounds = FBox(ForceInit);
 			TArray<FString> Tags;
-			int32 Actor = INDEX_NONE; // host the component belongs to
-			int32 Owner = INDEX_NONE; // host that spawned the actor of the component
+			int32 Host = INDEX_NONE;
+			int32 Owner = INDEX_NONE; // host whose spawner placed the actor of the component
 		};
 
 		// Tags that say nothing about what an edge object may touch.
@@ -2549,14 +2551,32 @@ namespace
 			FEdgeSpawner Result;
 			Result.Component = &Component;
 			Result.Host = Host;
-			Result.Transform = Component.Transform * Layout.Hosts[Host].Transform;
+			Result.Transform = Component.GetPlace(Layout.Hosts[Host].Transform);
 			const FClassTemplate* Preview = Classes.Find(Component.Preview);
 			AddPreviewBounds(Component.Preview, Result.Transform, Preview && Preview->ActorTags.Contains(TEXT("NoOffsetOnOverlapCheck")) ? 0.0 : CharacterRadius, 0, Result.Bounds);
 			return Result;
 		}
 
-		// The tagged collision of an actor and its child actors. A child actor has the tags of its component as well.
-		void AddObstacles(const FString& ClassPath, const FTransform& Transform, int32 Actor, int32 Owner, const TArray<FString>& ParentTags, int32 Depth, TArray<FEdgeObstacle>& OutObstacles)
+		static bool HasName(const TArray<FString>& Tags, const TCHAR* Name)
+		{
+			return Tags.ContainsByPredicate([Name](const FString& Tag) { return Tag.Equals(Name, ESearchCase::IgnoreCase); });
+		}
+
+		static void AddShape(const FQueryShape& Shape, const FTransform& Transform, FEdgeObstacle& Obstacle)
+		{
+			FQueryShape& World = Obstacle.Shapes.AddDefaulted_GetRef();
+			World.Triangles = Shape.Triangles;
+			for (const FVector& Point : Shape.Points)
+			{
+				const FVector Moved = Transform.TransformPosition(Point);
+				World.Points.Add(Moved);
+				Obstacle.Bounds += Moved;
+			}
+		}
+
+		// The collision of an actor and its child actors that can block an edge object. The game gives child actors no owner: they take the tags of what they hang on, and
+		// those of a tile block the objects of the same tile, which the tile itself does not.
+		void AddObstacles(const FString& ClassPath, const FTransform& Transform, int32 Host, int32 Owner, const TArray<FString>& ParentTags, const FHostState* State, int32 Depth, TArray<FEdgeObstacle>& OutObstacles)
 		{
 			const FClassTemplate* Class = Classes.Find(ClassPath);
 			if (!Class || Depth > MaxClassDepth)
@@ -2565,35 +2585,43 @@ namespace
 			}
 			for (const FTemplateComponent& Component : Class->Components)
 			{
-				if (Component.Kind != EComponentKind::ChildActor && Component.Boxes.IsEmpty())
+				const bool bChild = Component.Kind == EComponentKind::ChildActor || Component.Kind == EComponentKind::VariationSpawner;
+				if (!bChild && Component.Shapes.IsEmpty() && Component.CollisionMesh.IsEmpty())
 				{
 					continue;
 				}
 				TArray<FString> Tags = Component.Tags;
 				Tags.Append(Class->ActorTags);
 				Tags.Append(ParentTags);
-				const FTransform ComponentTransform = Component.Transform * Transform;
-				if (Component.Kind == EComponentKind::ChildActor)
+				const FTransform ComponentTransform = Component.GetPlace(Transform);
+				if (bChild)
 				{
-					AddObstacles(Component.ChildClass, ComponentTransform, INDEX_NONE, Actor, Tags, Depth + 1, OutObstacles);
+					const FString* Variation = State && Component.Kind == EComponentKind::VariationSpawner ? State->Variations.Find(Component.Variable) : nullptr;
+					AddObstacles(Variation ? *Variation : Component.ChildClass, ComponentTransform, INDEX_NONE, INDEX_NONE, Tags, nullptr, Depth + 1, OutObstacles);
+				}
+				const bool bBorder = HasName(Tags, BorderObjectTag);
+				if (!(bBorder || (Component.bStopsPawns && HasName(Tags, TEXT("SpawnCheckCollision")))) || HasName(Tags, TEXT("IgnoreMapCollision")))
+				{
 					continue;
 				}
-				if (!Tags.ContainsByPredicate([](const FString& Tag) { return Tag.Equals(BorderObjectTag, ESearchCase::IgnoreCase) || Tag.Equals(TEXT("SpawnCheckCollision"), ESearchCase::IgnoreCase); }))
+				FEdgeObstacle Obstacle;
+				for (const FQueryShape& Shape : Component.Shapes)
 				{
-					continue;
+					AddShape(Shape, ComponentTransform, Obstacle);
 				}
-				for (const FBox& Box : Component.Boxes)
+				for (const FTransform& Instance : Component.CollisionInstances)
 				{
-					FEdgeObstacle& Obstacle = OutObstacles.AddDefaulted_GetRef();
-					Obstacle.Centre = ComponentTransform.TransformPosition(Box.GetCenter());
-					Obstacle.Extent = Box.GetExtent() * ComponentTransform.GetScale3D().GetAbs();
-					Obstacle.Axes[0] = ComponentTransform.GetRotation().RotateVector(FVector(1.0, 0.0, 0.0));
-					Obstacle.Axes[1] = ComponentTransform.GetRotation().RotateVector(FVector(0.0, 1.0, 0.0));
-					Obstacle.Axes[2] = ComponentTransform.GetRotation().RotateVector(FVector(0.0, 0.0, 1.0));
-					Obstacle.Bounds = Box.TransformBy(ComponentTransform);
-					Obstacle.Tags = Tags;
-					Obstacle.Actor = Actor;
-					Obstacle.Owner = Owner;
+					for (const FQueryShape& Shape : Classes.FindCollision(Component.CollisionMesh))
+					{
+						AddShape(Shape, Instance * ComponentTransform, Obstacle);
+					}
+				}
+				if (!Obstacle.Shapes.IsEmpty())
+				{
+					Obstacle.Tags = MoveTemp(Tags);
+					Obstacle.Host = bChild ? INDEX_NONE : Host;
+					Obstacle.Owner = bChild ? INDEX_NONE : Owner;
+					OutObstacles.Add(MoveTemp(Obstacle));
 				}
 			}
 		}
@@ -2603,41 +2631,199 @@ namespace
 			return A.Min.X <= B.Max.X && B.Min.X <= A.Max.X && A.Min.Y <= B.Max.Y && B.Min.Y <= A.Max.Y && A.Min.Z <= B.Max.Z && B.Min.Z <= A.Max.Z;
 		}
 
-		// Box against turned box: no axis separates them.
 		static bool Touches(const FBox& Box, const FEdgeObstacle& Obstacle)
 		{
-			if (!Touches(Box, Obstacle.Bounds))
+			return Touches(Box, Obstacle.Bounds) && Obstacle.Shapes.ContainsByPredicate([&Box](const FQueryShape& Shape)
+			{
+				if (Shape.Triangles.IsEmpty())
+				{
+					return TouchesHull(Box, Shape.Points);
+				}
+				for (int32 Index = 0; Index + 2 < Shape.Triangles.Num(); Index += 3)
+				{
+					if (TouchesTriangle(Box, Shape.Points[Shape.Triangles[Index]], Shape.Points[Shape.Triangles[Index + 1]], Shape.Points[Shape.Triangles[Index + 2]]))
+					{
+						return true;
+					}
+				}
+				return false;
+			});
+		}
+
+		// No axis separates them: the sides of the box, the normal of the triangle and the cross products of their edges.
+		static bool TouchesTriangle(const FBox& Box, const FVector& A, const FVector& B, const FVector& C)
+		{
+			FBox Bounds(ForceInit);
+			Bounds += A;
+			Bounds += B;
+			Bounds += C;
+			if (!Touches(Box, Bounds))
 			{
 				return false;
 			}
-			const FVector Units[3] = { FVector(1.0, 0.0, 0.0), FVector(0.0, 1.0, 0.0), FVector(0.0, 0.0, 1.0) };
+			const FVector Centre = Box.GetCenter();
 			const FVector Extent = Box.GetExtent();
-			const FVector Delta = Obstacle.Centre - Box.GetCenter();
+			const FVector Corners[3] = { A - Centre, B - Centre, C - Centre };
 			auto IsSeparated = [&](const FVector& Axis)
 			{
-				double Reach = 0.0;
-				for (int32 Index = 0; Index < 3; ++Index)
-				{
-					Reach += Extent[Index] * FMath::Abs(FVector::DotProduct(Units[Index], Axis)) + Obstacle.Extent[Index] * FMath::Abs(FVector::DotProduct(Obstacle.Axes[Index], Axis));
-				}
-				return FMath::Abs(FVector::DotProduct(Delta, Axis)) > Reach;
+				const double Reach = FVector::DotProduct(Extent, Axis.GetAbs());
+				const double First = FVector::DotProduct(Corners[0], Axis);
+				const double Second = FVector::DotProduct(Corners[1], Axis);
+				const double Third = FVector::DotProduct(Corners[2], Axis);
+				return FMath::Min(First, FMath::Min(Second, Third)) > Reach || FMath::Max(First, FMath::Max(Second, Third)) < -Reach;
 			};
-			for (int32 Index = 0; Index < 3; ++Index)
+			const FVector Edges[3] = { B - A, C - B, A - C };
+			if (IsSeparated(FVector::CrossProduct(Edges[0], Edges[1])))
 			{
-				if (IsSeparated(Obstacle.Axes[Index]))
+				return false;
+			}
+			for (const FVector& Edge : Edges)
+			{
+				if (IsSeparated(FVector::CrossProduct(FVector(1.0, 0.0, 0.0), Edge)) || IsSeparated(FVector::CrossProduct(FVector(0.0, 1.0, 0.0), Edge))
+					|| IsSeparated(FVector::CrossProduct(FVector(0.0, 0.0, 1.0), Edge)))
 				{
 					return false;
 				}
-				for (const FVector& Unit : Units)
+			}
+			return true;
+		}
+
+		// Gilbert-Johnson-Keerthi: whether the difference of the hull and the box holds the origin.
+		static bool TouchesHull(const FBox& Box, const TArray<FVector>& Points)
+		{
+			const FVector Centre = Box.GetCenter();
+			const FVector Extent = Box.GetExtent();
+			FVector Middle(0.0, 0.0, 0.0);
+			for (const FVector& Point : Points)
+			{
+				Middle = Middle + (Point - Centre);
+			}
+			auto FindSupport = [&](const FVector& Direction)
+			{
+				double Best = -TNumericLimits<double>::Max();
+				FVector Result(0.0, 0.0, 0.0);
+				for (const FVector& Point : Points)
 				{
-					const FVector Cross = FVector::CrossProduct(Unit, Obstacle.Axes[Index]);
-					if (Cross.SizeSquared() > 1.e-6 && IsSeparated(Cross))
+					const double Distance = FVector::DotProduct(Point - Centre, Direction);
+					if (Distance > Best)
 					{
-						return false;
+						Best = Distance;
+						Result = Point - Centre;
 					}
+				}
+				return Result + FVector(Direction.X > 0.0 ? Extent.X : -Extent.X, Direction.Y > 0.0 ? Extent.Y : -Extent.Y, Direction.Z > 0.0 ? Extent.Z : -Extent.Z);
+			};
+			constexpr int32 MaxSteps = 60;
+			FVector Simplex[4]; // the newest point last
+			int32 Count = 1;
+			Simplex[0] = FindSupport(Middle * -1.0);
+			FVector Direction = Simplex[0] * -1.0;
+			for (int32 Step = 0; Step < MaxSteps; ++Step)
+			{
+				const double Length = FMath::Sqrt(Direction.SizeSquared());
+				if (Length < 1.e-9)
+				{
+					return true;
+				}
+				const FVector Point = FindSupport(Direction * (1.0 / Length));
+				if (FVector::DotProduct(Point, Direction) < 0.0)
+				{
+					return false;
+				}
+				Simplex[Count++] = Point;
+				if (ReduceSimplex(Simplex, Count, Direction))
+				{
+					return true;
 				}
 			}
 			return true;
+		}
+
+		// Keeps the part of the simplex nearest to the origin and turns the direction from it to the origin. True when the simplex holds the origin.
+		static bool ReduceSimplex(FVector (&Simplex)[4], int32& Count, FVector& Direction)
+		{
+			const FVector A = Simplex[Count - 1];
+			const FVector ToOrigin = A * -1.0;
+			auto KeepEdge = [&](const FVector& B)
+			{
+				const FVector Edge = B - A;
+				if (FVector::DotProduct(Edge, ToOrigin) > 0.0)
+				{
+					Simplex[0] = B;
+					Simplex[1] = A;
+					Count = 2;
+					Direction = FVector::CrossProduct(FVector::CrossProduct(Edge, ToOrigin), Edge);
+				}
+				else
+				{
+					Simplex[0] = A;
+					Count = 1;
+					Direction = ToOrigin;
+				}
+			};
+			auto KeepTriangle = [&](const FVector& B, const FVector& C)
+			{
+				const FVector ToB = B - A;
+				const FVector ToC = C - A;
+				const FVector Normal = FVector::CrossProduct(ToB, ToC);
+				if (FVector::DotProduct(FVector::CrossProduct(Normal, ToC), ToOrigin) > 0.0)
+				{
+					KeepEdge(FVector::DotProduct(ToC, ToOrigin) > 0.0 ? C : B);
+				}
+				else if (FVector::DotProduct(FVector::CrossProduct(ToB, Normal), ToOrigin) > 0.0)
+				{
+					KeepEdge(B);
+				}
+				else
+				{
+					const bool bAbove = FVector::DotProduct(Normal, ToOrigin) > 0.0;
+					const FVector First = bAbove ? C : B;
+					const FVector Second = bAbove ? B : C;
+					Simplex[0] = First;
+					Simplex[1] = Second;
+					Simplex[2] = A;
+					Count = 3;
+					Direction = bAbove ? Normal : Normal * -1.0;
+				}
+			};
+			if (Count == 2)
+			{
+				KeepEdge(Simplex[0]);
+				return false;
+			}
+			if (Count == 3)
+			{
+				KeepTriangle(Simplex[1], Simplex[0]);
+				return false;
+			}
+			const FVector Others[3] = { Simplex[2], Simplex[1], Simplex[0] };
+			for (int32 Side = 0; Side < 3; ++Side)
+			{
+				const FVector B = Others[Side];
+				const FVector C = Others[(Side + 1) % 3];
+				FVector Normal = FVector::CrossProduct(B - A, C - A);
+				if (FVector::DotProduct(Normal, Others[(Side + 2) % 3] - A) > 0.0)
+				{
+					Normal = Normal * -1.0;
+				}
+				if (FVector::DotProduct(Normal, ToOrigin) > 0.0)
+				{
+					KeepTriangle(B, C);
+					return false;
+				}
+			}
+			return true;
+		}
+
+		// The builder tags the actors it spawns, quadrant pieces included, but not the tiles.
+		static TArray<FString> GetBuilderTags(bool bTagged)
+		{
+			TArray<FString> Tags;
+			if (bTagged)
+			{
+				Tags.Add(BorderObjectTag);
+			}
+			return Tags;
 		}
 
 		// Edge objects by the game's rules: in random order, those with the most tags first, each only where its preview, widened by the radius of a character, touches
@@ -2671,7 +2857,7 @@ namespace
 						Blockers.Add(MakeEdgeSpawner(*Spawner, Index));
 					}
 				}
-				AddObstacles(State.ClassPath, State.Transform, Index, INDEX_NONE, TArray<FString>(), 0, Obstacles);
+				AddObstacles(State.ClassPath, State.Transform, Index, INDEX_NONE, GetBuilderTags(Index >= Input.Tiles.Num()), &State, 0, Obstacles);
 			}
 			int32 FirstPlaced = 0;
 			auto AddPlacedObstacles = [&]()
@@ -2679,7 +2865,7 @@ namespace
 				for (; FirstPlaced < PlacedActors.Num(); ++FirstPlaced)
 				{
 					const FPlacedActor& Actor = PlacedActors[FirstPlaced];
-					AddObstacles(Actor.ClassPath, Actor.Transform, INDEX_NONE, Actor.Owner, TArray<FString>(), 0, Obstacles);
+					AddObstacles(Actor.ClassPath, Actor.Transform, INDEX_NONE, Actor.Owner, GetBuilderTags(Actor.bBorderObject), nullptr, 0, Obstacles);
 				}
 			};
 			AddPlacedObstacles();
@@ -2723,7 +2909,7 @@ namespace
 				{
 					return Obstacles.ContainsByPredicate([&](const FEdgeObstacle& Obstacle)
 						{
-							return Obstacle.Actor != Object->Host && Obstacle.Owner != Object->Host && CanMeet(Component, Obstacle.Tags) && Touches(Box, Obstacle);
+							return Obstacle.Host != Object->Host && Obstacle.Owner != Object->Host && CanMeet(Component, Obstacle.Tags) && Touches(Box, Obstacle);
 						})
 						|| Chosen.ContainsByPredicate([&](const FEdgeSpawner* Other)
 						{

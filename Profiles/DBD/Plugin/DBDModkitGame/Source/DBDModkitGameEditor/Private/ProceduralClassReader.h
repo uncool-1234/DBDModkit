@@ -14,6 +14,7 @@ public:
 	bool IsReady() const;
 
 	virtual const ProceduralLayout::FClassTemplate* Find(const FString& ClassPath) override;
+	virtual const TArray<ProceduralLayout::FQueryShape>& FindCollision(const FString& MeshPath) override;
 
 	UClass* FindClass(const FString& ClassPath) const;
 
@@ -29,6 +30,7 @@ private:
 	};
 
 	TMap<FString, FEntry> Classes;
+	TMap<FString, TUniquePtr<TArray<ProceduralLayout::FQueryShape>>> Collisions; // by mesh path
 	TArray<FString> MissingClasses;
 	UClass* SpawnerClass = nullptr;
 	UClass* SpawnPointClass = nullptr;
@@ -36,4 +38,5 @@ private:
 	UClass* RandomizerClass = nullptr;
 	UClass* VariationSpawnerClass = nullptr;
 	UClass* TileClass = nullptr;
+	UClass* ExitGateClass = nullptr;
 };

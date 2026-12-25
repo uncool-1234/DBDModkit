@@ -31,6 +31,7 @@ namespace
 	const TCHAR* TileMapPathMarker = TEXT("/ProceduralLevelGeneration/TiledMaps/");
 	const TCHAR* LowQualityLabel = TEXT("Low/Medium");
 	const TCHAR* HighQualityLabel = TEXT("High/Ultra");
+	constexpr int32 MaxPlayerCount = 5; // a full trial: four survivors and the killer
 }
 
 class SMapGeneratorWindow : public SCompoundWidget
@@ -118,6 +119,29 @@ public:
 						SNew(SButton)
 						.Text(LOCTEXT("RandomSeed", "Random"))
 						.OnClicked(this, &SMapGeneratorWindow::OnRandomSeed)
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.f, 0.f, 0.f, 6.f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(0.f, 0.f, 8.f, 0.f)
+					[
+						SNew(STextBlock).Text(LOCTEXT("PlayersLabel", "Players (survivors + killer)"))
+					]
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.f)
+					[
+						SNew(SSpinBox<int32>)
+						.ToolTipText(LOCTEXT("PlayersTooltip", "Number of players in the match, the killer included: 5 is a full trial of four survivors and one killer. It sets the number of generators: 7 for five players, one fewer for each missing player."))
+						.MinValue(1)
+						.MaxValue(MaxPlayerCount)
+						.Value_Lambda([this]() { return PlayerCount; })
+						.OnValueChanged_Lambda([this](int32 NewValue) { PlayerCount = NewValue; })
 					]
 				]
 				+ SVerticalBox::Slot()
@@ -358,6 +382,7 @@ private:
 		Settings.bLowLighting = SelectedQuality.IsValid() && *SelectedQuality == LowQualityLabel;
 		Settings.bPopulateElements = bPopulateElements;
 		Settings.bPlaytest = bPlaytest;
+		Settings.PlayerCount = PlayerCount;
 
 		FString Error;
 		bool bGenerated = false;
@@ -387,6 +412,7 @@ private:
 	TSharedPtr<SEditableTextBox> OutputBox;
 	FString SearchText;
 	int32 Seed = 1;
+	int32 PlayerCount = FMapGeneratorSettings().PlayerCount;
 	bool bOutputEdited = false;
 	bool bPopulateElements = true;
 	bool bPlaytest = true;
