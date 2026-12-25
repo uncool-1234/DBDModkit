@@ -94,7 +94,7 @@ The types, in the game's order:
 - The range of a type draws one fraction even when minimum and maximum are equal; each chest population does so too.
 - Pallets and hooks: a drawn candidate that is inactive (its randomizer did not pick it), too expensive or too near is dropped. Below the minimum, the dropped active ones are added, highest tier first and then farthest from the chosen ones. Before the hooks, the basement counts as a chosen hook at `SmallMeatLockerMinProximityFromKillerLair`; its position is 330, 210, 20 units from its spawner, turned with it.
 - Players are the survivors and the killer, from 1 to `MaxSurvivorsToStartMatch` + `MaxKillersToStartMatch`. `FElementLayoutInput::PlayerCount` is 5, a full trial, which gives 7 generators; a match with fewer survivors has fewer.
-- A `TileSpawnPointSelector` keeps one of the spawn points it lists and sets the weight of the others to 0. The game's draw does not stop at the hit, so with equal weights the last point in component order stays. The layout applies `FClassTemplate::PointSelectors`; the class reader does not fill them, so every listed point stays a candidate.
+- A `TileSpawnPointSelector` keeps one of the spawn points it lists and sets the weight of the others to 0. The game's draw does not stop at the hit, so with equal weights the last point in component order stays.
 - Breakable walls: every active one.
 - A chosen spawner without a usable element gets the class of its population, else its first element. The replacements of a theme (`SubstitutionElements`, for example the hooks of `Ion`) are not applied.
 - Spawners of these types with the weight 0 spawn when they are active, inactive ones spawn their deactivated element.
