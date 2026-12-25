@@ -13,6 +13,7 @@ struct FMapGeneratorSettings
 	bool bLowLighting = false;
 	bool bPopulateElements = true;
 	bool bPlaytest = true;
+	int32 PlayerCount = 5; // survivors and killer
 };
 
 // Builds the level described by Settings, makes it the editor's current world and saves it to Settings.OutputPackage.

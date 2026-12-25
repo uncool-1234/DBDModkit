@@ -1181,6 +1181,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		ElementInput.BuildingType = Types.Building;
 		ElementInput.TileSize = FVector2D(CellWorldSize, CellWorldSize);
 		ElementInput.Seed = Settings.Seed;
+		ElementInput.PlayerCount = Settings.PlayerCount;
 		ElementInput.Settings.TileSize = CellWorldSize;
 		ElementInput.Settings.MapWidth = MapWidth;
 		ReadElementData(TileMapName, ElementInput);

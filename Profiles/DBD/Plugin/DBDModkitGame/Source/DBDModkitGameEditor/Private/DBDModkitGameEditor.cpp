@@ -43,7 +43,7 @@ namespace
 	{
 		if (Args.Num() < 3)
 		{
-			UE_LOG(LogDbdMapGenerator, Error, TEXT("Usage: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low] [NoElements] [NoPlaytest]"));
+			UE_LOG(LogDbdMapGenerator, Error, TEXT("Usage: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low] [NoElements] [NoPlaytest] [Players=<n>]"));
 			return;
 		}
 		FMapGeneratorSettings Settings;
@@ -55,6 +55,7 @@ namespace
 			Settings.bLowLighting |= Args[ArgIndex].Equals(TEXT("Low"), ESearchCase::IgnoreCase);
 			Settings.bPopulateElements &= !Args[ArgIndex].Equals(TEXT("NoElements"), ESearchCase::IgnoreCase);
 			Settings.bPlaytest &= !Args[ArgIndex].Equals(TEXT("NoPlaytest"), ESearchCase::IgnoreCase);
+			FParse::Value(*Args[ArgIndex], TEXT("Players="), Settings.PlayerCount);
 		}
 		FString Error;
 		GenerateMap(Settings, Error);
@@ -73,7 +74,7 @@ public:
 		GStartupHandle = UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateStatic(&RegisterToolbarButton));
 		GGenerateCommand = IConsoleManager::Get().RegisterConsoleCommand(
 			TEXT("DBD.MapGenerator.Generate"),
-			TEXT("Generates a level: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low] [NoElements] [NoPlaytest]"),
+			TEXT("Generates a level: DBD.MapGenerator.Generate <TileMapObjectPath> <Seed> <OutputPackageName> [Low] [NoElements] [NoPlaytest] [Players=<n>]"),
 			FConsoleCommandWithArgsDelegate::CreateStatic(&GenerateFromConsole));
 		GOpenCommand = IConsoleManager::Get().RegisterConsoleCommand(
 			TEXT("DBD.MapGenerator.Open"),
