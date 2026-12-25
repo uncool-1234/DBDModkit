@@ -2,6 +2,8 @@
 
 An editor tool of the `DBDModkitGame` plugin (module `DBDModkitGameEditor`, `Profiles\DBD\Plugin\DBDModkitGame\Source\DBDModkitGameEditor`) that builds a saved `.umap` from one of the game's map tilemaps: a tile Blueprint in every cell, the pieces between tiles, the content and gameplay elements the tiles spawn, the theme's lighting, and the `Paradise` sublevel. The module loads only when the modkit is active, in the editor, outside commandlets.
 
+How closely generated maps match real matches, how that is tested and what could be improved: [map-generator-parity.md](map-generator-parity.md).
+
 ## Using it
 
 - Toolbar: the button `Map Generator` sits right of `Asset Loader` in the level editor toolbar and opens the window (one instance; an open window is brought to the front).
