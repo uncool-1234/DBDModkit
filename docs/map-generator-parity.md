@@ -28,10 +28,9 @@ In the order of expected use.
 3. **Passes that follow CUE4Parse.** Border sides, tile variations and the walls of the generator rules are not checked against the game's code. CUE4Parse `158f7469` (2026-12-23) has the same DBD layout code as the version these passes come from.
 4. **Event tilemaps.** `Frm_Cornfield_Cake` gets no exits and no basement because its cells have no numbers; `Jnk_Scrapyard_Cake` gets no basement and, with some seeds, place holders. The game's rule for them is not known.
 5. **Offerings, perks and killer items** that add or move chests, hooks, hatches or the basement. Needs the game's code and one match per offering.
-6. **Player count in the window.** Only the console command takes `Players=<n>`; the window generates for five.
-7. **Theme spawners** are visited in the game's object table order, which is not known. Needs a dump of a map that has them.
-8. **Generator class.** The rule (`ObjectSpawnModifier` of the spawn point) comes from the matches, 17 of 17; the place in the game's code is not found.
-9. **Coverage.** Rules no compared match exercises (the fallback, adding pallets or hooks below the minimum, chest weights below 1) are read from the code only.
+6. **Theme spawners** are visited in the game's object table order, which is not known. Needs a dump of a map that has them.
+7. **Generator class.** The rule (`ObjectSpawnModifier` of the spawn point) comes from the matches, 17 of 17; the place in the game's code is not found.
+8. **Coverage.** Rules no compared match exercises (the fallback, adding pallets or hooks below the minimum, chest weights below 1) are read from the code only.
 
 Dumps that would help most: an outdoor map with four survivors that has not been compared (edge objects and a blind test), a second indoor map such as `Qat_Lab` or `Fin_Hideout`, a map of `Eng_Street`, a match as host, and a match with a known offering.
 
