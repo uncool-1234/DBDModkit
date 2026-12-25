@@ -73,6 +73,13 @@ namespace ProceduralLayout
 
 	enum class EComponentKind : uint8 { Spawner, SpawnPoint, Randomizer, VariationSpawner, ChildActor, StaticMesh };
 
+	// The convex hull of points, or a triangle mesh.
+	struct FQueryShape
+	{
+		TArray<FVector> Points;
+		TArray<int32> Triangles; // three indices of points each, empty for a hull
+	};
+
 	struct FTemplateComponent
 	{
 		FString Variable;
@@ -109,6 +116,12 @@ namespace ProceduralLayout
 
 		// StaticMesh and tagged box components: collision boxes relative to the component
 		TArray<FBox> Boxes;
+
+		// What an overlap query of the physics scene meets, relative to the component: shapes of its own, and those of a mesh once per instance.
+		TArray<FQueryShape> Shapes;
+		FString CollisionMesh; // for IClassSource::FindCollision, empty without collision
+		TArray<FTransform> CollisionInstances;
+		bool bStopsPawns = false; // blocks the channel Pawn and is not of the object type Ground
 
 		// Spawner: the editor preview. The game measures an edge object by it.
 		FString Preview;
@@ -167,6 +180,8 @@ namespace ProceduralLayout
 		virtual ~IClassSource() = default;
 		// Null when the path is empty or does not load as a Blueprint class. The pointer stays valid for the lifetime of the source.
 		virtual const FClassTemplate* Find(const FString& ClassPath) = 0;
+		// The collision of a mesh for a query against complex collision. The reference stays valid for the lifetime of the source.
+		virtual const TArray<FQueryShape>& FindCollision(const FString& MeshPath) = 0;
 	};
 
 	struct FQuadrantShapeRule

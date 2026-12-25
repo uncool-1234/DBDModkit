@@ -5,12 +5,16 @@
 
 #include "ProceduralClassReader.h"
 
+#include "Chaos/TriangleMeshImplicitObject.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/ChildActorComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/StaticMesh.h"
@@ -265,6 +269,87 @@ namespace
 			}
 		}
 		return Boxes;
+	}
+
+	FQueryShape MakeBoxShape(const FVector& Extent, const FTransform& Transform)
+	{
+		FQueryShape Shape;
+		for (int32 Corner = 0; Corner < 8; ++Corner)
+		{
+			Shape.Points.Add(Transform.TransformPosition(FVector(Corner & 1 ? Extent.X : -Extent.X, Corner & 2 ? Extent.Y : -Extent.Y, Corner & 4 ? Extent.Z : -Extent.Z)));
+		}
+		return Shape;
+	}
+
+	// A sphere, or a capsule along Z whose half height includes the caps, as the hull of points on its surface.
+	FQueryShape MakeRoundShape(double Radius, double HalfHeight, const FTransform& Transform)
+	{
+		constexpr int32 Sides = 16, Rings = 4;
+		const double Middle = FMath::Max(HalfHeight - Radius, 0.0);
+		FQueryShape Shape;
+		for (int32 Side = 0; Side < Sides; ++Side)
+		{
+			for (int32 Ring = 0; Ring <= Rings; ++Ring)
+			{
+				const double Angle = UE_DOUBLE_TWO_PI * Side / Sides;
+				const double Height = UE_DOUBLE_HALF_PI * Ring / Rings;
+				const FVector Point(Radius * FMath::Cos(Angle) * FMath::Cos(Height), Radius * FMath::Sin(Angle) * FMath::Cos(Height), Middle + Radius * FMath::Sin(Height));
+				Shape.Points.Add(Transform.TransformPosition(Point));
+				Shape.Points.Add(Transform.TransformPosition(FVector(Point.X, Point.Y, -Point.Z)));
+			}
+		}
+		return Shape;
+	}
+
+	bool IsQueryEnabled(ECollisionEnabled::Type Enabled)
+	{
+		return Enabled == ECollisionEnabled::QueryOnly || Enabled == ECollisionEnabled::QueryAndPhysics;
+	}
+
+	// ECC_GameTraceChannel15 is the game's object type Ground.
+	bool StopsPawns(ECollisionResponse PawnResponse, ECollisionChannel ObjectType)
+	{
+		return PawnResponse == ECR_Block && ObjectType != ECC_GameTraceChannel15;
+	}
+
+	// BP_CollisionTool makes its only component in its construction script, from the settings of the child actor component that holds it.
+	void ReadCollisionTool(const AActor* Actor, FTemplateComponent& Entry)
+	{
+		const UClass* Class = Actor->GetClass();
+		FString ShapeName, ProfileName;
+		ReadEnumNameField(Class, Actor, TEXT("Collision shape"), ShapeName);
+		ReadEnumNameField(Class, Actor, TEXT("Collision profile"), ProfileName);
+		const TPair<const TCHAR*, const TCHAR*> Profiles[] =
+		{
+			{ TEXT("NewEnumerator0"), TEXT("CharacterBlocker") }, { TEXT("NewEnumerator4"), TEXT("ProjectileBlocker") }, { TEXT("NewEnumerator6"), TEXT("CameraBlocker") },
+			{ TEXT("NewEnumerator8"), TEXT("CameraCharacterBlocker") }, { TEXT("NewEnumerator9"), TEXT("Ground") },
+		};
+		FCollisionResponseTemplate Profile;
+		bool bCollides = false;
+		for (const TPair<const TCHAR*, const TCHAR*>& Candidate : Profiles)
+		{
+			bCollides |= ProfileName.EndsWith(Candidate.Key) && UCollisionProfile::Get()->GetProfileTemplate(Candidate.Value, Profile) && IsQueryEnabled(Profile.CollisionEnabled);
+		}
+		if (!bCollides)
+		{
+			return;
+		}
+		Entry.bStopsPawns = StopsPawns(static_cast<ECollisionResponse>(Profile.ResponseToChannels.GetResponse(ECC_Pawn)), Profile.ObjectType);
+		if (ShapeName.EndsWith(TEXT("NewEnumerator1")))
+		{
+			const double Radius = ReadDouble(Class, Actor, TEXT("Sphere collision size"), 64.0);
+			Entry.Shapes.Add(MakeRoundShape(Radius, Radius, FTransform::Identity));
+		}
+		else if (ShapeName.EndsWith(TEXT("NewEnumerator3")))
+		{
+			Entry.Shapes.Add(MakeRoundShape(ReadDouble(Class, Actor, TEXT("Capsule radius size"), 80.0), ReadDouble(Class, Actor, TEXT("Capsule height size"), 120.0), FTransform::Identity));
+		}
+		else
+		{
+			const FStructProperty* Size = CastField<FStructProperty>(Class->FindPropertyByName(TEXT("Box collision size")));
+			const FVector Extent = Size && Size->Struct == TBaseStructure<FVector>::Get() ? *Size->ContainerPtrToValuePtr<FVector>(Actor) : FVector(50.0);
+			Entry.Shapes.Add(MakeBoxShape(Extent, FTransform::Identity));
+		}
 	}
 
 	// One box around the simple collision of a mesh component that stops pawns, per instance and relative to the component.
@@ -558,6 +643,73 @@ UClass* FProceduralClassReader::FindClass(const FString& ClassPath) const
 	return Entry ? Entry->Class.Get() : nullptr;
 }
 
+const TArray<FQueryShape>& FProceduralClassReader::FindCollision(const FString& MeshPath)
+{
+	if (const TUniquePtr<TArray<FQueryShape>>* Known = Collisions.Find(MeshPath))
+	{
+		return **Known;
+	}
+	TUniquePtr<TArray<FQueryShape>> Shapes = MakeUnique<TArray<FQueryShape>>();
+	const UStaticMesh* Mesh = Cast<UStaticMesh>(FSoftObjectPath(MeshPath).TryLoad());
+	UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
+	if (Body && Body->GetCollisionTraceFlag() == CTF_UseSimpleAsComplex)
+	{
+		for (const FKConvexElem& Convex : Body->AggGeom.ConvexElems)
+		{
+			FQueryShape& Shape = Shapes->AddDefaulted_GetRef();
+			for (const FVector& Point : Convex.VertexData)
+			{
+				Shape.Points.Add(Convex.GetTransform().TransformPosition(Point));
+			}
+		}
+		for (const FKBoxElem& Box : Body->AggGeom.BoxElems)
+		{
+			Shapes->Add(MakeBoxShape(FVector(Box.X * 0.5, Box.Y * 0.5, Box.Z * 0.5), Box.GetTransform()));
+		}
+		for (const FKSphereElem& Sphere : Body->AggGeom.SphereElems)
+		{
+			Shapes->Add(MakeRoundShape(Sphere.Radius, Sphere.Radius, Sphere.GetTransform()));
+		}
+		for (const FKSphylElem& Capsule : Body->AggGeom.SphylElems)
+		{
+			Shapes->Add(MakeRoundShape(Capsule.Radius, Capsule.Length * 0.5 + Capsule.Radius, Capsule.GetTransform()));
+		}
+	}
+	else if (Body)
+	{
+		Body->CreatePhysicsMeshes();
+		for (const Chaos::FTriangleMeshImplicitObjectPtr& Triangles : Body->TriMeshGeometries)
+		{
+			if (!Triangles.IsValid())
+			{
+				continue;
+			}
+			FQueryShape& Shape = Shapes->AddDefaulted_GetRef();
+			const auto& Particles = Triangles->Particles();
+			for (uint32 Index = 0; Index < Particles.Size(); ++Index)
+			{
+				Shape.Points.Add(FVector(Particles.GetX(Index)));
+			}
+			auto AddTriangles = [&Shape](const auto& Buffer)
+			{
+				for (const auto& Triangle : Buffer)
+				{
+					Shape.Triangles.Append({ static_cast<int32>(Triangle[0]), static_cast<int32>(Triangle[1]), static_cast<int32>(Triangle[2]) });
+				}
+			};
+			if (Triangles->Elements().RequiresLargeIndices())
+			{
+				AddTriangles(Triangles->Elements().GetLargeIndexBuffer());
+			}
+			else
+			{
+				AddTriangles(Triangles->Elements().GetSmallIndexBuffer());
+			}
+		}
+	}
+	return *Collisions.Add(MeshPath, MoveTemp(Shapes));
+}
+
 const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 {
 	if (ClassPath.IsEmpty())
@@ -708,6 +860,11 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 			{
 				Entry.Kind = EComponentKind::ChildActor;
 				Entry.ChildClass = ChildActor->GetChildActorClass() ? ChildActor->GetChildActorClass()->GetPathName() : FString();
+				if (ChildActor->GetChildActorClass() && ChildActor->GetChildActorClass()->GetFName() == FName(TEXT("BP_CollisionTool_C")))
+				{
+					const AActor* Settings = ChildActor->GetChildActorTemplate();
+					ReadCollisionTool(Settings ? Settings : ChildActor->GetChildActorClass()->GetDefaultObject<AActor>(), Entry);
+				}
 			}
 			else if (const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Component))
 			{
@@ -717,17 +874,49 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 				{
 					Entry.PreviewBounds = ReadPreviewBounds(Mesh);
 				}
-				bUsed = !Entry.Boxes.IsEmpty() || !Entry.PreviewBounds.IsEmpty();
+				if (Mesh->GetStaticMesh() && IsQueryEnabled(Mesh->BodyInstance.GetCollisionEnabled(false)))
+				{
+					Entry.CollisionMesh = Mesh->GetStaticMesh()->GetPathName();
+					Entry.bStopsPawns = StopsPawns(Mesh->GetCollisionResponseToChannel(ECC_Pawn), Mesh->GetCollisionObjectType());
+					if (const UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Mesh))
+					{
+						for (const FInstancedStaticMeshInstanceData& Instance : Instanced->PerInstanceSMData)
+						{
+							Entry.CollisionInstances.Add(FTransform(Instance.Transform));
+						}
+					}
+					else
+					{
+						Entry.CollisionInstances.Add(FTransform::Identity);
+					}
+				}
+				bUsed = !Entry.Boxes.IsEmpty() || !Entry.PreviewBounds.IsEmpty() || !Entry.CollisionInstances.IsEmpty();
 			}
-			else if (const UBoxComponent* Box = Cast<UBoxComponent>(Component))
+			else if (const UShapeComponent* Volume = Cast<UShapeComponent>(Component))
 			{
-				// Boxes that keep edge objects away.
 				Entry.Kind = EComponentKind::StaticMesh;
-				bUsed = Box->BodyInstance.GetCollisionEnabled(false) != ECollisionEnabled::NoCollision;
-				if (bUsed)
+				const UBoxComponent* Box = Cast<UBoxComponent>(Volume);
+				if (Box && Box->BodyInstance.GetCollisionEnabled(false) != ECollisionEnabled::NoCollision)
 				{
 					Entry.Boxes.Add(FBox(-Box->GetUnscaledBoxExtent(), Box->GetUnscaledBoxExtent()));
 				}
+				if (IsQueryEnabled(Volume->BodyInstance.GetCollisionEnabled(false)))
+				{
+					Entry.bStopsPawns = StopsPawns(Volume->GetCollisionResponseToChannel(ECC_Pawn), Volume->GetCollisionObjectType());
+					if (Box)
+					{
+						Entry.Shapes.Add(MakeBoxShape(Box->GetUnscaledBoxExtent(), FTransform::Identity));
+					}
+					else if (const USphereComponent* Sphere = Cast<USphereComponent>(Volume))
+					{
+						Entry.Shapes.Add(MakeRoundShape(Sphere->GetUnscaledSphereRadius(), Sphere->GetUnscaledSphereRadius(), FTransform::Identity));
+					}
+					else if (const UCapsuleComponent* Capsule = Cast<UCapsuleComponent>(Volume))
+					{
+						Entry.Shapes.Add(MakeRoundShape(Capsule->GetUnscaledCapsuleRadius(), Capsule->GetUnscaledCapsuleHalfHeight(), FTransform::Identity));
+					}
+				}
+				bUsed = !Entry.Boxes.IsEmpty() || !Entry.Shapes.IsEmpty();
 			}
 			else
 			{
