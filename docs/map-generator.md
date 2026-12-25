@@ -48,9 +48,15 @@ All game data comes from the mounted containers through the asset registry and r
 - Placement pass: the remaining doors go on Blocker cells at the border, where the open side faces out, chosen by weight from a second stream of the same index. A door replaces the 1x1 regular placement at its cell.
 - Blocker cells are the candidates of the door pass only when their open side faces out (flags 0, 6, 3 or 5); other Blocker cells are not.
 
+## Turned tiles
+
+- The layers of a tilemap give no orientation to a cell without flags. After the tiles and the exits are laid out, each placement on such a cell gets a quarter turn when its footprint is 1x1, its tile is no escape tile, and the cell is not a Blocker and has no path or the path Crossroads. Larger tiles keep the flags of their placement.
+- The placements are visited in placement order. Each takes one draw that picks one of the flags 0, 5, 6 and 3 (yaw 0, 90, 180 or 270) with equal probability. The turned flags are the placement's flags for everything that follows: components, spawners, border sides and the corner tags of quadrant pieces.
+- The draws come from `MakeProceduralStream(Seed, 100)`. This stream is the generator's own: no other pass draws from it.
+
 ## Placement
 
-- One cell is 1600 units (`ProceduralGenerationData.ProceduralTileWidth`). The grid is centred on the world origin: cell (x, y) is at ((x + 0.5 - W/2) * 1600, (y + 0.5 - H/2) * 1600, 0), a multi-cell tile at the centre of its block. Tilemap X maps to world X and tilemap Y to world Y.
+- One cell is 1600 units (`ProceduralGenerationData.ProceduralTileWidth`). The centre of cell (0, 0) is the world origin. A tile at cell (x, y) with a footprint of w x h cells is centred at ((x + (w - 1) / 2) * 1600, (y + (h - 1) / 2) * 1600, 0). Tilemap X maps to world X and tilemap Y to world Y.
 - Yaw comes from the placement's flags: 0 gives 0, 5 gives 90, 6 gives 180, 3 gives 270. Other flags give 0 and count `unmappedFlip`.
 - Tile actors are labelled `<TileName>_<x>_<y>` in the folder `Tiles`.
 - Primitive components of the spawned actors that have `bRenderInMainPass` off (navigation helper meshes, shadow planes, aura outline meshes) get `bRenderInDepthPass` off as well: depth alone would hide the surface they overlap. Custom depth stays as it is. The summary line counts them as `depthOnlyHidden`.
@@ -77,4 +83,4 @@ A pass draws from `MakeProceduralStream(Seed, <index>)`. The indices are CUE4Par
 - Survivor, killer and item spawn points spawn nothing.
 - A pass without its data places nothing and is logged; the map is still saved.
 
-`ProceduralTileLayout` and `ProceduralElementLayout` use only containers, math types and `FRandomStream`, so they can be compiled and compared with CUE4Parse's output outside the editor. The ported files and their license are listed in `THIRD_PARTY_NOTICES.md` of the plugin.
+`ProceduralTileLayout` and `ProceduralElementLayout` use only containers, math types and `FRandomStream`, so they can be compiled and compared with CUE4Parse's output outside the editor. CUE4Parse centres the grid on the world origin and turns no tile, so the comparison sets the origin of the element layout accordingly and leaves the turn out (`bTurnTiles` of `BuildTileLayout`). The ported files and their license are listed in `THIRD_PARTY_NOTICES.md` of the plugin.

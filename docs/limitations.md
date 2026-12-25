@@ -75,7 +75,10 @@ Present state of gaps; nothing here is a plan.
 - CUE4Parse's tile catalogue of a theme includes the tile Blueprints of game mode plugins (the `_Calm` tiles of the Calamari mode) and places some of them on regular maps. The generator's catalogue holds only the theme's own folder and `00-Common`, so such a map differs from CUE4Parse's.
 - Distances are compared in double precision, CUE4Parse uses single precision: a spawner exactly one tile away from a chosen one can be weighted differently.
 - `LevelGenerator` has a `TileWeightRateOfDecay` next to the decay of the quadrant pieces. Neither CUE4Parse nor the generator applies it to tiles.
-- The grid origin (centred on the world origin) and the mirroring of tilemap Y against world Y are not derived from game data. The yaw mapping of path tiles is verified only by the fence connections of `Jnk_Garage`; the fences of `Ind_Foundry` have no fence geometry to measure.
+- The grid origin (cell (0, 0) on the world origin), tilemap Y running along world Y and the set of turned tiles come from two real matches on one map, `Ion_level_01`. They are not derived from game data and are not checked on other maps. No tile larger than 1x1 on a cell without flags is seen turned.
+- The turn a seed gives a tile is not the game's.
+- The game's tile choice for a seed is not known to equal the layout's. The game places the exits before the other tiles, and the others not in cell order.
+- The yaw mapping of path tiles is verified only by the fence connections of `Jnk_Garage` and the two matches on `Ion_level_01`; the fences of `Ind_Foundry` have no fence geometry to measure.
 - The generator count is 7 when `GameTypeModifierDefaults` leaves it to the match rules. The choice between `GeneratorStandard` and `GeneratorNoPole` is taken from the name of the spawn point's preview class.
 - The ambiance asset of a theme (for example the Liminal realm) is copied once onto the `GMAmbianceManagerActor`. The game's ambiance manager is a world subsystem that does not exist in the editor world, so transitions, the weather and FX parameters of the asset and the manager's own blending are not applied.
 - A theme `TilePath` that starts with `/` is read as `<TilePath>Blueprints/Tiles`; the game's own rule is in its code and is not in the data. The map-specific components of `LevelGen_MapSpecificComponentsDB` are not spawned.
