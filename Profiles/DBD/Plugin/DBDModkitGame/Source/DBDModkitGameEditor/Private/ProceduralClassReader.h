@@ -38,4 +38,5 @@ private:
 	UClass* RandomizerClass = nullptr;
 	UClass* VariationSpawnerClass = nullptr;
 	UClass* TileClass = nullptr;
+	UClass* ExitGateClass = nullptr;
 };

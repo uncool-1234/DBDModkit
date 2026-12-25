@@ -165,6 +165,7 @@ namespace ProceduralLayout
 		FTransform RootTransform; // of the root component
 		bool bNativeRoot = false; // the root comes from the native class
 		bool bTile = false;       // derives from the game's Tile
+		bool bExitGate = false;   // derives from the game's EscapeDoor
 		TArray<FString> ActorTags;
 		TArray<FTemplateComponent> Components;
 		TMap<FString, EDirection> Borders; // spawner variable, side

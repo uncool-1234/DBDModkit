@@ -629,7 +629,12 @@ FProceduralClassReader::FProceduralClassReader()
 	, RandomizerClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ObjectRandomizer")))
 	, VariationSpawnerClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ActorVariationSpawner")))
 	, TileClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.Tile")))
+	, ExitGateClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.EscapeDoor")))
 {
+	if (!ExitGateClass)
+	{
+		UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: the native class EscapeDoor is not found, exit gates count as other content"));
+	}
 }
 
 bool FProceduralClassReader::IsReady() const
@@ -738,6 +743,7 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 	bool bHasRoot = NativeRoot != nullptr;
 	Template->bNativeRoot = bHasRoot;
 	Template->bTile = TileClass && Class->IsChildOf(TileClass);
+	Template->bExitGate = ExitGateClass && Class->IsChildOf(ExitGateClass);
 	Template->RootTransform = NativeRoot ? NativeRoot->GetRelativeTransform() : FTransform::Identity;
 	for (const FName& Tag : DefaultActor ? DefaultActor->Tags : TArray<FName>())
 	{

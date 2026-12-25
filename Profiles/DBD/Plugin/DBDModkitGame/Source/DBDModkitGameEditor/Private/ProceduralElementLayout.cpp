@@ -2332,14 +2332,6 @@ namespace
 			FTransform Transform; // of the actor that has the spawner
 		};
 
-		static bool IsExitGate(const FString& ClassPath)
-		{
-			int32 NameStart = INDEX_NONE;
-			ClassPath.FindLastChar(TEXT('.'), NameStart);
-			const FString Name = ClassPath.RightChop(NameStart + 1);
-			return ClassPath.Contains(TEXT("/Interactable/Escape/")) && Name.Contains(TEXT("Escape")) && !Name.Contains(TEXT("Blocker"));
-		}
-
 		// One spawner by the game's rules: the actor it places draws from a stream of its own, and so does everything nested in it.
 		void SpawnFrom(const FTemplateComponent& Spawner, const FString& Name, const FTransform& ActorTransform, bool bActive, const TArray<FWeightedClass>* Elements, int32 Host, FRandomStream& Parent, int32 Depth, bool bBorderObject = true)
 		{
@@ -2362,7 +2354,8 @@ namespace
 			}
 			const FTransform Actor = GetActorTransform(ClassPath, Transform);
 			// The game spawns exit gates before the content, without the tag it gives all other content.
-			const bool bTagged = bBorderObject && !IsExitGate(ClassPath);
+			const FClassTemplate* Class = Classes.Find(ClassPath);
+			const bool bTagged = bBorderObject && !(Class && Class->bExitGate);
 			PlacedActors.Add({ ClassPath, Actor, Host, bTagged });
 			SpawnContentOf(ClassPath, Name, Actor, Stream, Depth + 1, bTagged);
 		}
