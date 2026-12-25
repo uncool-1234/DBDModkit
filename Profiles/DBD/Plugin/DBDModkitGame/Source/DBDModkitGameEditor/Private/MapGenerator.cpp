@@ -113,6 +113,7 @@ namespace
 	{
 		FString Name;
 		TArray<FString> TileFolders;
+		TArray<FElementSubstitution> Substitutions;
 	};
 
 	// Value of the theme table's MapPath column that selects a tilemap: its folder under TiledMaps/Completed, or the mount root of a plugin ("/Root/") for a tilemap directly in the plugin's own TiledMaps folder. Empty for any other path.
@@ -141,6 +142,29 @@ namespace
 			return TilePath;
 		}
 		return (TilePath.EndsWith(TEXT("/")) ? TilePath : TilePath + TEXT("/")) + PluginTileFolder;
+	}
+
+	// Classes the theme puts in the place of the game's common ones, the hooks for example.
+	void ReadSubstitutions(const UStruct* RowStruct, const void* Row, TArray<FElementSubstitution>& OutSubstitutions)
+	{
+		OutSubstitutions.Reset();
+		ForEachStructElement(RowStruct, Row, TEXT("SubstitutionElements"), [&OutSubstitutions](const UStruct* Struct, const void* Element)
+		{
+			int64 Type = 0;
+			if (!ReadIntField(Struct, Element, TEXT("_type"), Type) || Type < 0 || Type >= static_cast<int64>(EElement::Count))
+			{
+				return;
+			}
+			ForEachStructElement(Struct, Element, TEXT("_replacements"), [&OutSubstitutions, Type](const UStruct* ReplacementStruct, const void* Replacement)
+			{
+				FSoftObjectPath From, To;
+				ReadSoftPathField(ReplacementStruct, Replacement, TEXT("_elementToReplace"), From);
+				if (ReadSoftPathField(ReplacementStruct, Replacement, TEXT("_elementToReplaceWith"), To) && !To.IsNull())
+				{
+					OutSubstitutions.Add({ static_cast<EElement>(Type), From.IsNull() ? FString() : From.ToString(), To.ToString() });
+				}
+			});
+		});
 	}
 
 	bool FindTheme(const FString& MapPathKey, FThemeInfo& OutTheme, FString& OutError)
@@ -175,6 +199,7 @@ namespace
 				{
 					OutTheme.TileFolders.Add(CommonTilePath);
 				}
+				ReadSubstitutions(RowStruct, Row.Value, OutTheme.Substitutions);
 				UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: theme row %s of %s (MapPath '%s', TilePath '%s')"), *Row.Key.ToString(), *TableAsset.PackageName.ToString(), *MapPathKey, *TilePath);
 				return true;
 			}
@@ -1118,6 +1143,7 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		ElementInput.BuildingType = Types.Building;
 		ElementInput.TileSize = FVector2D(CellWorldSize, CellWorldSize);
 		ElementInput.Seed = Settings.Seed;
+		ElementInput.Substitutions = Theme.Substitutions;
 		ElementInput.Settings.TileSize = CellWorldSize;
 		ElementInput.Settings.MapWidth = MapWidth;
 		ReadElementData(TileMapName, ElementInput);
