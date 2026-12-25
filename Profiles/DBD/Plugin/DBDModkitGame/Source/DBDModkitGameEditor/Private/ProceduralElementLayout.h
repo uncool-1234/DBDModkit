@@ -46,8 +46,7 @@ namespace ProceduralLayout
 	// EQuadrantSpawnType of the game.
 	enum class EQuadrantShape : uint8 { LShape, Square, RectX, RectY, Rect, None };
 
-	// Random stream indices. The game uses TileSeeds, ChestCount, HatchSelection, GameplayPopulation and SpawnPoints as named here; the others are those of
-	// CUE4Parse's EProceduralRandomStream.
+	// Random stream indices. BasementSelection and ActorSelection are those of CUE4Parse's EProceduralRandomStream; the others are the game's.
 	enum class ERandomStream : int32
 	{
 		Default = 0,
@@ -59,7 +58,9 @@ namespace ProceduralLayout
 		ActorSelection = 20,
 		GameplayPopulation = 21, // plus the element type
 		SpawnPoints = 46, // plus the spawn point type
-		EdgeObjects = 59
+		BasementContent = 57,
+		EdgeObjects = 59,
+		LateContent = 60
 	};
 
 	constexpr int32 InteractablePointType = 5; // ETileSpawnPointType::InteractableObject
@@ -94,6 +95,7 @@ namespace ProceduralLayout
 		// SpawnPoint
 		bool bInteractable = false; // the point type InteractableObject: a generator location
 		bool bNoPole = false;       // the preview is a generator without pole
+		FString ObjectClass;        // class the point asks for, empty for the common one
 
 		// Randomizer
 		int32 MinPopulation = 0;
@@ -105,8 +107,15 @@ namespace ProceduralLayout
 		FString ChildClass;
 		TArray<TPair<int32, FString>> Variations; // tile tag, class
 
-		// StaticMesh: collision boxes relative to the component
+		// StaticMesh and tagged box components: collision boxes relative to the component
 		TArray<FBox> Boxes;
+
+		// Spawner: the editor preview. The game measures an edge object by it.
+		FString Preview;
+		// StaticMesh and ChildActor that count for the size of a preview: at most one level below a root node of the class's own construction script.
+		bool bPreviewPart = false;
+		FTransform RelativeTransform; // to the parent component
+		TArray<FBox> PreviewBounds; // StaticMesh that stops pawns: one box around the simple collision per instance
 	};
 
 	// One instruction of a construction script that assigns the spawners of randomizers.
@@ -140,6 +149,10 @@ namespace ProceduralLayout
 	struct FClassTemplate
 	{
 		FString ClassPath;
+		FTransform RootTransform; // of the root component
+		bool bNativeRoot = false; // the root comes from the native class
+		bool bTile = false;       // derives from the game's Tile
+		TArray<FString> ActorTags;
 		TArray<FTemplateComponent> Components;
 		TMap<FString, EDirection> Borders; // spawner variable, side
 		TMap<FString, TArray<FString>> RandomizerSpawners; // randomizer variable, spawner variables
@@ -175,6 +188,14 @@ namespace ProceduralLayout
 		int32 Min = 0;
 		int32 Max = 0;
 		float MinDistance = 0.f; // in tiles
+	};
+
+	// Class the theme of the map uses instead of From in the selected spawners of a type. An empty From stands for every class.
+	struct FElementSubstitution
+	{
+		EElement Type = EElement::Generic;
+		FString From;
+		FString To;
 	};
 
 	// Defaults are those of the game's native ProceduralLevelBuilder.
@@ -235,6 +256,7 @@ namespace ProceduralLayout
 		int32 ChestCountModifier = 0;
 		FString GeneratorClass;
 		FString GeneratorNoPoleClass;
+		TArray<FElementSubstitution> Substitutions;
 	};
 
 	struct FQuadrant
@@ -244,6 +266,7 @@ namespace ProceduralLayout
 		int32 Corner = 0;
 		EQuadrantShape Shape = EQuadrantShape::LShape;
 		int32 RotationOffset = 0;
+		int32 Order = 0; // rank of the corner's first mark among all corners
 	};
 
 	struct FActorPlacement
@@ -252,6 +275,14 @@ namespace ProceduralLayout
 		FString Name;
 		FString ClassPath;
 		FTransform Transform;
+	};
+
+	// Spawner a selection chose, in the order of the choice.
+	struct FSelectedSpawner
+	{
+		EElement Type = EElement::Generic;
+		FString Name;
+		FVector Location;
 	};
 
 	struct FPassCount
@@ -271,6 +302,7 @@ namespace ProceduralLayout
 		TMap<FString, bool> Activation;    // component variable
 		TMap<FString, FString> Variations; // component variable, class
 		TMap<FString, const TArray<FWeightedClass>*> Elements; // spawner variable, elements set by a randomizer
+		int32 StreamSeed = 0; // state of the random stream the tile or piece owns
 	};
 
 	struct FElementLayout
@@ -280,6 +312,7 @@ namespace ProceduralLayout
 		TArray<FActorPlacement> Actors;
 		TArray<TPair<int32, FString>> RemovedChildActors; // tile index, child actor component variable
 		TArray<FPassCount> Passes;
+		TArray<FSelectedSpawner> Selected;
 	};
 
 	TArray<FQuadrant> FindQuadrants(const FElementLayoutInput& Input);
