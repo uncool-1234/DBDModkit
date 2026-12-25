@@ -492,6 +492,7 @@ namespace
 FProceduralClassReader::FProceduralClassReader()
 	: SpawnerClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ActorSpawner")))
 	, SpawnPointClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.TileSpawnPoint")))
+	, PointSelectorClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.TileSpawnPointSelector")))
 	, RandomizerClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ObjectRandomizer")))
 	, VariationSpawnerClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ActorVariationSpawner")))
 {
@@ -584,6 +585,20 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 				Entry.PriorityTier = ReadInt(ComponentClass, Component, TEXT("_spawnPriorityTier"), 1);
 				Entry.bInfluenceable = ReadBool(ComponentClass, Component, TEXT("_weightInfluenceable"), true);
 				Entry.bInfluencer = ReadBool(ComponentClass, Component, TEXT("_weightInfluencer"), true);
+			}
+			else if (PointSelectorClass && Component->IsA(PointSelectorClass))
+			{
+				TArray<FString>& Points = Template->PointSelectors.AddDefaulted_GetRef();
+				ForEachStructElement(ComponentClass, Component, TEXT("_tileSpawnPoints"), [&Points](const UStruct* Struct, const void* Element)
+				{
+					const FStructProperty* Reference = CastField<FStructProperty>(Struct->FindPropertyByName(TEXT("ComponentReference")));
+					FString Name;
+					if (Reference && ReadStringField(Reference->Struct, Reference->ContainerPtrToValuePtr<uint8>(Element), TEXT("ComponentProperty"), Name))
+					{
+						Points.Add(Name);
+					}
+				});
+				bUsed = false;
 			}
 			else if (RandomizerClass && Component->IsA(RandomizerClass))
 			{

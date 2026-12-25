@@ -32,6 +32,7 @@ private:
 	TArray<FString> MissingClasses;
 	UClass* SpawnerClass = nullptr;
 	UClass* SpawnPointClass = nullptr;
+	UClass* PointSelectorClass = nullptr;
 	UClass* RandomizerClass = nullptr;
 	UClass* VariationSpawnerClass = nullptr;
 };
