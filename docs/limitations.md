@@ -70,15 +70,11 @@ Present state of gaps; nothing here is a plan.
 
 ## Map Generator
 
-- The layout follows CUE4Parse's DBD layout code, which is reverse engineered. CUE4Parse states that its list of random streams is guessed and that its generator selection is not the game's. Agreement with CUE4Parse does not show agreement with the game: a seed is not known to give the game's layout, and no pass is confirmed against a real match. Tile cells without an exact match use relaxed matching (`relaxed=`).
+- The tile layout is the game's for DBD 10.3.2. It gives every tile, cell and yaw of three real matches, two on `Ion_level_01` and one on `Frm_Silo`, in the game's order. Other maps are not compared with a match.
+- Offerings and special game modes that change the basement tile, the exits or the tilemap are not modelled. Tiles of an event are used only for tilemaps made for it; the numbers of `Frm_Cornfield_Cake` are missing, so it gets no exits and no basement tile.
+- The elements after the tiles follow CUE4Parse's DBD layout code, which is reverse engineered. CUE4Parse states that its list of random streams is guessed and that its generator selection is not the game's. A seed does not give the game's elements.
 - The passes are compared with CUE4Parse outside the editor, on class data read by CUE4Parse. They agree on the same tile catalogue except where the generator uses a spawner's elements and CUE4Parse its preview class, and for the distances below. The reading of the same data from loaded Blueprints, the bytecode parser and the spawning are not covered by that comparison.
-- CUE4Parse's tile catalogue of a theme includes the tile Blueprints of game mode plugins (the `_Calm` tiles of the Calamari mode) and places some of them on regular maps. The generator's catalogue holds only the theme's own folder and `00-Common`, so such a map differs from CUE4Parse's.
 - Distances are compared in double precision, CUE4Parse uses single precision: a spawner exactly one tile away from a chosen one can be weighted differently.
-- `LevelGenerator` has a `TileWeightRateOfDecay` next to the decay of the quadrant pieces. Neither CUE4Parse nor the generator applies it to tiles.
-- The grid origin (cell (0, 0) on the world origin), tilemap Y running along world Y and the set of turned tiles come from two real matches on one map, `Ion_level_01`. They are not derived from game data and are not checked on other maps. No tile larger than 1x1 on a cell without flags is seen turned.
-- The turn a seed gives a tile is not the game's.
-- The game's tile choice for a seed is not known to equal the layout's. The game places the exits before the other tiles, and the others not in cell order.
-- The yaw mapping of path tiles is verified only by the fence connections of `Jnk_Garage` and the two matches on `Ion_level_01`; the fences of `Ind_Foundry` have no fence geometry to measure.
 - The generator count is 7 when `GameTypeModifierDefaults` leaves it to the match rules. The choice between `GeneratorStandard` and `GeneratorNoPole` is taken from the name of the spawn point's preview class.
 - The ambiance asset of a theme (for example the Liminal realm) is copied once onto the `GMAmbianceManagerActor`. The game's ambiance manager is a world subsystem that does not exist in the editor world, so transitions, the weather and FX parameters of the asset and the manager's own blending are not applied.
 - A theme `TilePath` that starts with `/` is read as `<TilePath>Blueprints/Tiles`; the game's own rule is in its code and is not in the data. The map-specific components of `LevelGen_MapSpecificComponentsDB` are not spawned.
