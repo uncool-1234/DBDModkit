@@ -46,18 +46,23 @@ namespace ProceduralLayout
 	// EQuadrantSpawnType of the game.
 	enum class EQuadrantShape : uint8 { LShape, Square, RectX, RectY, Rect, None };
 
-	// Random stream indices of CUE4Parse's EProceduralRandomStream.
+	// Random stream indices. The game uses TileSeeds, ChestCount, HatchSelection, GameplayPopulation and SpawnPoints as named here; the others are those of
+	// CUE4Parse's EProceduralRandomStream.
 	enum class ERandomStream : int32
 	{
 		Default = 0,
+		TileSeeds = 5, // one state per tile, in spawn order
 		QuadrantSelection = 7,
 		ChestCount = 11,
 		HatchSelection = 15,
 		BasementSelection = 16,
 		ActorSelection = 20,
 		GameplayPopulation = 21, // plus the element type
+		SpawnPoints = 46, // plus the spawn point type
 		EdgeObjects = 59
 	};
+
+	constexpr int32 InteractablePointType = 5; // ETileSpawnPointType::InteractableObject
 
 	struct FWeightedClass
 	{
@@ -140,6 +145,7 @@ namespace ProceduralLayout
 		TMap<FString, TArray<FString>> RandomizerSpawners; // randomizer variable, spawner variables
 		TArray<TArray<FScriptOp>> RandomizerScripts; // one per class, base class first
 		TArray<FGeneratorRule> GeneratorRules;
+		TArray<TArray<FString>> PointSelectors; // spawn point variables of each TileSpawnPointSelector; the tile keeps one of them
 	};
 
 	class IClassSource
@@ -196,6 +202,7 @@ namespace ProceduralLayout
 		int32 Flags = 0;
 		int32 BlockWidth = 1;
 		int32 BlockHeight = 1;
+		bool bBasement = false; // holds the basement of the map
 	};
 
 	struct FElementLayoutInput
@@ -208,7 +215,8 @@ namespace ProceduralLayout
 		FVector2D TileSize = FVector2D(1600.0, 1600.0);
 		FVector2D CellOrigin = FVector2D(0.0, 0.0); // world position of the centre of cell (0, 0)
 		int32 Seed = 0;
-		TArray<FTileInstance> Tiles;
+		TArray<FTileInstance> Tiles; // in the game's spawn order
+		bool bCue4ParseRules = false; // the selection rules of CUE4Parse instead of the game's
 
 		TArray<FQuadrantShapeRule> QuadrantShapes;
 		TArray<FQuadrantCategory> QuadrantCategories;
@@ -217,7 +225,11 @@ namespace ProceduralLayout
 		FPopulationSettings Settings;
 		TArray<FPopulationRange> Populations; // ElementsPopulation
 		TArray<FPopulationRange> Managed;     // ManagedElementsPopulation with the overrides of the map's row
-		int32 GeneratorCount = 0;
+		int32 GeneratorCount = 0; // fixed number of the game mode; 0 derives it from the players
+		int32 PlayerCount = 5;    // survivors and killer: a full trial of four survivors and one killer
+		int32 MaxSurvivors = 4;
+		int32 MaxKillers = 1;
+		int32 ExtraGeneratorCount = 3;
 		int32 HatchCount = 0;
 		TFunction<float(float)> ChestCurve; // chest count of a random fraction
 		int32 ChestCountModifier = 0;

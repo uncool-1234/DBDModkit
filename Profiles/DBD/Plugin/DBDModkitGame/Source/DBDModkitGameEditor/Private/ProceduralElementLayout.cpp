@@ -1,8 +1,8 @@
-// The passes up to the edge objects and the generator rules are a C++ port of the ProceduralMaps layout code of CUE4Parse
+// The passes up to the edge objects (with bCue4ParseRules) and the generator rules are a C++ port of the ProceduralMaps layout code of CUE4Parse
 // (https://github.com/FabianFG/CUE4Parse, CUE4Parse/GameTypes/DBD/Objects/ProceduralMaps), Copyright (c) 2026 FabianFG,
 // licensed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0.txt in the plugin folder).
 // Changed from the original: rewritten in C++ on class template data, content spawners use their elements and not the preview class,
-// and element types without a pass in the original are placed as well. See THIRD_PARTY_NOTICES.md in the plugin folder.
+// element types without a pass in the original are placed as well, and the selection of spawners follows the game's own rules by default. See THIRD_PARTY_NOTICES.md in the plugin folder.
 
 #include "ProceduralElementLayout.h"
 
@@ -72,6 +72,8 @@ namespace
 		int32 Host = INDEX_NONE; // actor whose class tree holds the point
 		int32 Owner = INDEX_NONE; // tile, piece or basement the host belongs to
 		bool bDirect = false; // a component of the host itself, not of a nested class
+		bool bLostRandomizer = false; // in the list of a randomizer that did not pick it
+		FString SortKey; // component and host name: the game's order within a type
 
 		double GetWeight() const { return Component->Weight; }
 		float GetCost() const { return Component->Kind == EComponentKind::Spawner ? Component->Cost : 1.f; }
@@ -270,6 +272,280 @@ namespace
 		const FPopulationSettings Settings;
 		TArray<const FSpawnPoint*> Points;
 		TArray<double> Weights;
+	};
+
+	// The game's weighted choice: a binary tree over a list, the sum of a half on each node. An entry that was drawn is switched off.
+	class FWeightTree
+	{
+	public:
+		FWeightTree() = default;
+
+		explicit FWeightTree(const TArray<double>& InWeights)
+			: Weights(InWeights)
+		{
+			for (double& Weight : Weights)
+			{
+				Weight = Limit(Weight);
+			}
+		}
+
+		// Index of the drawn entry, INDEX_NONE when none is left. An empty tree does not advance the stream.
+		int32 Pick(FRandomStream& Stream)
+		{
+			if (Weights.IsEmpty())
+			{
+				return INDEX_NONE;
+			}
+			int32 First = 0;
+			int32 Last = Weights.Num() - 1;
+			double Remaining = FMath::Max(static_cast<double>(Stream.GetFraction()), 1.e-6) * Sum(First, Last);
+			while (First < Last)
+			{
+				const int32 Middle = First + (Last - First) / 2;
+				const double Left = Sum(First, Middle);
+				if (Remaining < Left)
+				{
+					Last = Middle;
+					continue;
+				}
+				Remaining -= Left;
+				First = Middle + 1;
+				if (!(Remaining < Sum(First, Last)))
+				{
+					return INDEX_NONE;
+				}
+			}
+			if (Weights[First] <= 0.0)
+			{
+				return INDEX_NONE;
+			}
+			Weights[First] = 0.0;
+			return First;
+		}
+
+	private:
+		static double Limit(double Weight) { return FMath::Abs(Weight) > 1.e-15 ? FMath::Clamp(Weight, 1.e-6, 1.e6) : 0.0; }
+
+		double Sum(int32 First, int32 Last) const
+		{
+			if (First == Last)
+			{
+				return Weights[First];
+			}
+			const int32 Middle = First + (Last - First) / 2;
+			return Limit(Sum(First, Middle) + Sum(Middle + 1, Last));
+		}
+
+		TArray<double> Weights;
+	};
+
+	// The spawners or spawn points of one type with the game's selection rules.
+	class FGamePopulation
+	{
+	public:
+		FGamePopulation(TArray<const FSpawnPoint*> Points, const FPopulationSettings& InSettings)
+			: Settings(InSettings)
+		{
+			Algo::StableSort(Points, [](const FSpawnPoint* A, const FSpawnPoint* B) { return A->SortKey.Compare(B->SortKey, ESearchCase::IgnoreCase) < 0; });
+			for (const FSpawnPoint* Point : Points)
+			{
+				Entries.Add({ Point, Point->bLostRandomizer ? 0.0 : Point->GetWeight(), false });
+			}
+			Rebuild();
+		}
+
+		// Scales the weights of the influenceable entries by their distance to Position. Proximity is in tiles.
+		void AdjustWeights(const FVector& Position, float Proximity, float MinimumFactor)
+		{
+			const float ProximitySquared = Proximity * Proximity;
+			const double TileArea = Settings.TileSize > 0.f ? static_cast<double>(Settings.TileSize) * Settings.TileSize : 1600.0 * 1600.0;
+			const double Falloff = Settings.MapWidth > 0 ? Settings.MapWidth : 10;
+			for (FEntry& Entry : Entries)
+			{
+				if (!Entry.Point->Component->bInfluenceable)
+				{
+					continue;
+				}
+				// The squared distance in tiles is compared and scaled, not the distance.
+				const double Distance = DistanceSquared(Entry.Point->Transform.GetLocation(), Position) / TileArea;
+				Entry.Weight *= Distance < ProximitySquared
+					? static_cast<double>(MinimumFactor)
+					: FMath::Max(FMath::Min(Distance / Falloff, 1.0), FMath::Max(static_cast<double>(MinimumFactor), 0.01));
+			}
+			Rebuild();
+		}
+
+		void RaiseWeights(double Minimum)
+		{
+			for (FEntry& Entry : Entries)
+			{
+				Entry.Weight = Entry.Weight < Minimum ? Minimum : Entry.Weight;
+			}
+			Rebuild();
+		}
+
+		// Adds Count entries. When no weight is left, bFallback takes the entry farthest from the selected ones.
+		void SelectCount(int32 Count, float Proximity, float MinimumFactor, bool bFallback, FRandomStream& Stream)
+		{
+			for (int32 Step = 0; Step < Count; ++Step)
+			{
+				int32 Index = Draw(Stream);
+				Index = Index == INDEX_NONE && bFallback ? FindFarthest([this](int32 Candidate) { return !Entries[Candidate].bSelected; }, TNumericLimits<float>::Max()) : Index;
+				if (Index != INDEX_NONE)
+				{
+					Select(Index);
+					AdjustWeights(Entries[Index].Point->Transform.GetLocation(), Proximity, MinimumFactor);
+				}
+			}
+		}
+
+		// Draws until no weight is left. The costs of the selected entries stay within Maximum; below Minimum the farthest active ones are added.
+		void SelectSpaced(int32 Minimum, int32 Maximum, float MinDistance, FRandomStream& Stream)
+		{
+			const float DistanceLimit = Settings.TileSize * MinDistance;
+			const float DistanceLimitSquared = DistanceLimit * DistanceLimit;
+			float Cost = 0.f;
+			for (int32 Step = 0; Step < Entries.Num(); ++Step)
+			{
+				const int32 Index = Draw(Stream);
+				if (Index == INDEX_NONE)
+				{
+					continue;
+				}
+				FEntry& Entry = Entries[Index];
+				Entry.Weight = 0.0;
+				const FVector Location = Entry.Point->Transform.GetLocation();
+				const bool bFits = Entry.Point->bActive && Cost + Entry.Point->GetCost() <= Maximum;
+				if (!bFits || (Entry.Point->Component->bInfluenceable && Selected.ContainsByPredicate([&](const FSpawnPoint* Other)
+				{
+					return Other->Component->bInfluencer && DistanceSquared(Location, Other->Transform.GetLocation()) < DistanceLimitSquared;
+				})))
+				{
+					Rebuild();
+					continue;
+				}
+				Select(Index);
+				Cost += Entry.Point->GetCost();
+				AdjustWeights(Location, MinDistance, Settings.OutOfProximityFactor);
+			}
+			while (Cost < Minimum)
+			{
+				const int32 Index = FindFarthest([&](int32 Candidate)
+				{
+					return !Entries[Candidate].bSelected && Entries[Candidate].Point->bActive && Cost + Entries[Candidate].Point->GetCost() <= Maximum;
+				}, TNumericLimits<float>::Max());
+				if (Index == INDEX_NONE)
+				{
+					break;
+				}
+				Select(Index);
+				Cost += Entries[Index].Point->GetCost();
+			}
+		}
+
+		const TArray<const FSpawnPoint*>& GetSelected() const { return Selected; }
+
+	private:
+		struct FEntry
+		{
+			const FSpawnPoint* Point = nullptr;
+			double Weight = 0.0;
+			bool bSelected = false;
+		};
+
+		int32 TierOf(int32 Index) const { return FMath::Max(1, Entries[Index].Point->Component->PriorityTier); }
+
+		void Select(int32 Index)
+		{
+			Entries[Index].Weight = 0.0;
+			Entries[Index].bSelected = true;
+			Selected.Add(Entries[Index].Point);
+		}
+
+		// The tree holds the entries with a weight of the highest tier that has any.
+		void Rebuild()
+		{
+			int32 Tier = 1;
+			for (int32 Index = 0; Index < Entries.Num(); ++Index)
+			{
+				Tier = Entries[Index].Weight > 0.0 ? FMath::Max(Tier, TierOf(Index)) : Tier;
+			}
+			TierEntries = TArray<int32>();
+			TArray<double> Weights;
+			for (int32 Index = 0; Index < Entries.Num(); ++Index)
+			{
+				if (Entries[Index].Weight > 0.0 && TierOf(Index) == Tier)
+				{
+					TierEntries.Add(Index);
+					Weights.Add(Entries[Index].Weight);
+				}
+			}
+			Tree = FWeightTree(Weights);
+		}
+
+		int32 Draw(FRandomStream& Stream)
+		{
+			int32 Pick = Tree.Pick(Stream);
+			bool bTiers = false;
+			for (int32 Index = 0; Index < Entries.Num(); ++Index)
+			{
+				bTiers |= TierOf(Index) > 1;
+			}
+			if (Pick == INDEX_NONE && bTiers)
+			{
+				Rebuild();
+				Pick = Tree.Pick(Stream);
+			}
+			return Pick == INDEX_NONE ? INDEX_NONE : TierEntries[Pick];
+		}
+
+		// Highest tier first, then the largest distance to the nearest selected entry; without selected entries, to the nearest other candidate.
+		template <typename FFilter>
+		int32 FindFarthest(const FFilter& Filter, float NoDistance) const
+		{
+			int32 Best = INDEX_NONE;
+			float BestDistance = 0.f;
+			for (int32 Index = 0; Index < Entries.Num(); ++Index)
+			{
+				if (!Filter(Index))
+				{
+					continue;
+				}
+				const FVector Location = Entries[Index].Point->Transform.GetLocation();
+				float Distance = NoDistance;
+				for (int32 Other = 0; Other < Entries.Num(); ++Other)
+				{
+					if (Other != Index && (Selected.IsEmpty() ? Filter(Other) : Entries[Other].bSelected))
+					{
+						Distance = FMath::Min(Distance, static_cast<float>(DistanceSquared(Location, Entries[Other].Point->Transform.GetLocation())));
+					}
+				}
+				const int32 Tier = Entries[Index].Point->Component->PriorityTier;
+				const int32 BestTier = Best == INDEX_NONE ? 0 : Entries[Best].Point->Component->PriorityTier;
+				if (Best == INDEX_NONE || Tier > BestTier || (Tier == BestTier && Distance > BestDistance))
+				{
+					Best = Index;
+					BestDistance = Distance;
+				}
+			}
+			return Best;
+		}
+
+		double DistanceSquared(const FVector& A, const FVector& B) const
+		{
+			FVector Delta = A - B;
+			if (FMath::Abs(Delta.Z) > Settings.HeightAmplifierActivationHeight)
+			{
+				Delta.Z *= Settings.HeightAmplifier;
+			}
+			return Delta.SizeSquared();
+		}
+
+		const FPopulationSettings Settings;
+		TArray<FEntry> Entries;
+		TArray<const FSpawnPoint*> Selected;
+		TArray<int32> TierEntries;
+		FWeightTree Tree;
 	};
 
 	// Finds the vertices of the grid where paths enclose a room and the shape of each room.
@@ -821,8 +1097,20 @@ namespace
 			{
 				CandidatePointers.Add(&Point);
 			}
-			FRandomStream Stream = MakeStream(Input.Seed, ERandomStream::BasementSelection);
-			const TArray<const FSpawnPoint*> Selected = FPopulation(CandidatePointers, FPopulationSettings()).Select(1, 1, 0.f, Stream);
+			TArray<const FSpawnPoint*> Selected;
+			if (!Input.bCue4ParseRules)
+			{
+				// The basement is where the tile layout put its tile: that tile's first spawner with a basement.
+				if (const FSpawnPoint* const* Lair = CandidatePointers.FindByPredicate([this](const FSpawnPoint* Point) { return Point->Host < Input.Tiles.Num() && Input.Tiles[Point->Host].bBasement; }))
+				{
+					Selected.Add(*Lair);
+				}
+			}
+			else
+			{
+				FRandomStream Stream = MakeStream(Input.Seed, ERandomStream::BasementSelection);
+				Selected = FPopulation(CandidatePointers, FPopulationSettings()).Select(1, 1, 0.f, Stream);
+			}
 
 			FRandomStream ElementStream = MakeStream(Input.Seed, ERandomStream::ActorSelection);
 			int32 Placed = 0;
@@ -838,6 +1126,31 @@ namespace
 				}
 			}
 			AddPass(TEXT("Basement"), 1, Candidates.Num(), Placed);
+
+			// The other spawners of a basement put their deactivated element, a floor or a cap, in its place.
+			for (int32 Index = 0; Index < HostCount && !Input.bCue4ParseRules; ++Index)
+			{
+				const FClassTemplate* Class = Classes.Find(Hosts[Index].ClassPath);
+				if (!Class)
+				{
+					continue;
+				}
+				for (const FTemplateComponent& Component : Class->Components)
+				{
+					if (Component.Kind != EComponentKind::Spawner || Component.Type != EElement::MeatLocker_Big || Component.SpawnCountMax < 0 || Component.Deactivated.IsEmpty()
+						|| (Selected.Num() > 0 && Selected[0]->Component == &Component && Selected[0]->Host == Index))
+					{
+						continue;
+					}
+					const FString ClassPath = SelectClass(Component.Deactivated, FString(), ElementStream);
+					const FString Name = Hosts[Index].Name + TEXT("_") + Component.Variable;
+					const FTransform Transform = Component.Transform * Hosts[Index].Transform;
+					if (AddActor(TEXT("Basement_Attachments"), Name, ClassPath, Transform))
+					{
+						Hosts.Add({ Name, ClassPath, Transform, Index, nullptr });
+					}
+				}
+			}
 
 			int32 Attachments = 0, AttachmentsPlaced = 0;
 			for (int32 Index = 0; Index < HostCount; ++Index)
@@ -868,8 +1181,8 @@ namespace
 			AddPass(TEXT("Basement_Attachments"), Attachments, Attachments, AttachmentsPlaced);
 		}
 
-		// Spawner variables of each randomizer. The scripts draw random bools from a copy of the pass's stream.
-		static TMap<FString, TArray<FString>> ReadRandomizerSpawners(const FClassTemplate& Class, FRandomStream Stream)
+		// Spawner variables of each randomizer. The scripts draw random bools from the stream.
+		static TMap<FString, TArray<FString>> ReadRandomizerSpawners(const FClassTemplate& Class, FRandomStream& Stream)
 		{
 			TMap<FString, TArray<FString>> Bindings = Class.RandomizerSpawners;
 			for (const TArray<FScriptOp>& Script : Class.RandomizerScripts)
@@ -919,17 +1232,24 @@ namespace
 				const FTemplateComponent* Component = nullptr;
 				const TArray<FWeightedClass>* Elements = nullptr;
 			};
-			FRandomStream Stream = MakeStream(Input.Seed, ERandomStream::ActorSelection);
+			FRandomStream PassStream = MakeStream(Input.Seed, ERandomStream::ActorSelection);
+			FRandomStream TileSeeds = MakeStream(Input.Seed, ERandomStream::TileSeeds);
 			int32 Randomizers = 0, Spawners = 0, Placed = 0;
 			for (int32 HostIndex = 0; HostIndex < HostCount; ++HostIndex)
 			{
 				const FHost Host = Hosts[HostIndex];
+				// Every tile has a stream of its own; its construction script and its randomizers share it.
+				const bool bTileStream = !Input.bCue4ParseRules && HostIndex < Input.Tiles.Num();
+				FRandomStream TileStream(TileSeeds.GetCurrentSeed());
+				TileSeeds.GetUnsignedInt();
+				FRandomStream& Stream = bTileStream ? TileStream : PassStream;
 				const FClassTemplate* Class = Classes.Find(Host.ClassPath);
 				if (!Class || !Class->Components.ContainsByPredicate([](const FTemplateComponent& Component) { return Component.Kind == EComponentKind::Randomizer; }))
 				{
 					continue;
 				}
-				const TMap<FString, TArray<FString>> Bindings = ReadRandomizerSpawners(*Class, Stream);
+				FRandomStream ScriptStream = Stream;
+				const TMap<FString, TArray<FString>> Bindings = ReadRandomizerSpawners(*Class, bTileStream ? Stream : ScriptStream);
 				FHostState& State = Layout.Hosts[HostIndex];
 				TMap<FString, FContent> Contents;
 				for (const FTemplateComponent& Randomizer : Class->Components)
@@ -951,6 +1271,11 @@ namespace
 							Point.Transform = Spawner->Transform * Host.Transform;
 						}
 					}
+					// The game leaves a randomizer without spawners before its first draw.
+					if (Points.IsEmpty() && !Input.bCue4ParseRules)
+					{
+						continue;
+					}
 					// A script can name a spawner twice: it is drawn once, but both entries count towards the population and take a content list.
 					TArray<const FSpawnPoint*> PointPointers;
 					for (const FSpawnPoint& Point : Points)
@@ -964,7 +1289,29 @@ namespace
 					const int32 Minimum = FMath::Clamp(Randomizer.MinPopulation, 0, Points.Num());
 					const int32 Maximum = FMath::Clamp(Randomizer.MaxPopulation, Minimum, Points.Num());
 					const int32 Count = Minimum + static_cast<int32>(Stream.GetFraction() * (Maximum - Minimum + 1));
-					const TArray<const FSpawnPoint*> Selected = FPopulation(PointPointers, FPopulationSettings()).SelectCount(Count, 0.f, Stream);
+					TArray<const FSpawnPoint*> Selected;
+					if (!Input.bCue4ParseRules)
+					{
+						TArray<double> Weights;
+						for (const FSpawnPoint& Point : Points)
+						{
+							Weights.Add(Point.GetWeight());
+						}
+						FWeightTree Tree(Weights);
+						for (int32 Step = 0; Step < Count; ++Step)
+						{
+							const int32 Pick = Tree.Pick(Stream);
+							if (Pick == INDEX_NONE)
+							{
+								break;
+							}
+							Selected.Add(&Points[Pick]);
+						}
+					}
+					else
+					{
+						Selected = FPopulation(PointPointers, FPopulationSettings()).SelectCount(Count, 0.f, Stream);
+					}
 					int32 ActiveIndex = 0, InactiveIndex = 0;
 					for (const FSpawnPoint& Point : Points)
 					{
@@ -990,7 +1337,7 @@ namespace
 				}
 				for (const TPair<FString, FContent>& Content : Contents)
 				{
-					const FString ClassPath = SelectClass(*Content.Value.Elements, FString(), Stream);
+					const FString ClassPath = SelectClass(*Content.Value.Elements, FString(), PassStream);
 					const FString Name = Host.Name + TEXT("_") + Content.Key;
 					const FTransform Transform = Content.Value.Component->Transform * Host.Transform;
 					if (AddActor(TEXT("Randomized"), Name, ClassPath, Transform))
@@ -1065,12 +1412,16 @@ namespace
 			for (const FTemplateComponent& Component : Class->Components)
 			{
 				const bool* Override = State ? State->Activation.Find(Component.Variable) : nullptr;
-				if (Override && !*Override)
-				{
-					continue;
-				}
 				const FTransform ComponentTransform = Component.Transform * Transform;
 				const FString ComponentName = Name + TEXT("_") + Component.Variable;
+				if (Override && !*Override)
+				{
+					if (!Input.bCue4ParseRules)
+					{
+						OnComponent(Component, ComponentTransform, ComponentName, false, bDirect);
+					}
+					continue;
+				}
 				OnComponent(Component, ComponentTransform, ComponentName, Override ? *Override : Component.Kind != EComponentKind::Spawner || Component.bActivatedByDefault, bDirect);
 				const FString NestedClass = GetNestedClass(Component, ComponentName, State);
 				if (!NestedClass.IsEmpty() && Classes.Find(NestedClass))
@@ -1087,11 +1438,15 @@ namespace
 			for (int32 Index = 0; Index < Hosts.Num(); ++Index)
 			{
 				const FHost& Host = Hosts[Index];
+				const TArray<FString> UnselectedPoints = Input.bCue4ParseRules ? TArray<FString>() : FindUnselectedPoints(Host.ClassPath);
+				int32 NameStart = INDEX_NONE;
+				Host.ClassPath.FindLastChar(TEXT('.'), NameStart);
+				const FString ClassName = Host.ClassPath.RightChop(NameStart + 1);
 				TArray<FString> Ancestry;
 				VisitClassTree(Host.ClassPath, Host.Name, Host.Transform, Host.State, Ancestry,
-					[this, &Host, Index](const FTemplateComponent& Component, const FTransform& Transform, const FString& Name, bool bActive, bool bDirect)
+					[this, &Host, &UnselectedPoints, &ClassName, Index](const FTemplateComponent& Component, const FTransform& Transform, const FString& Name, bool bActive, bool bDirect)
 					{
-						if (Component.Kind != EComponentKind::Spawner && Component.Kind != EComponentKind::SpawnPoint)
+						if ((Component.Kind != EComponentKind::Spawner && Component.Kind != EComponentKind::SpawnPoint) || (bDirect && UnselectedPoints.Contains(Component.Variable)))
 						{
 							return;
 						}
@@ -1107,10 +1462,40 @@ namespace
 						{
 							const TArray<FWeightedClass>* const* Elements = Host.State->Elements.Find(Component.Variable);
 							Point.Elements = Elements ? *Elements : nullptr;
+							Point.bLostRandomizer = !bActive && Host.State->Activation.Find(Component.Variable);
+						}
+						if (bDirect)
+						{
+							// Of two tiles of a class, the one that spawned later has the lower name number.
+							Point.SortKey = FString::Printf(TEXT("%s%s_%d"), *Component.Variable, *ClassName, MAX_int32 - Index);
 						}
 					},
 					[](const FTemplateComponent&, const FString&, const FTransform&, const FString&, bool) {});
 			}
+		}
+
+		// Points a selector of the class switches off. The game draws among the points of a selector but does not stop at the hit, so with equal weights the last one stays.
+		TArray<FString> FindUnselectedPoints(const FString& ClassPath)
+		{
+			TArray<FString> Result;
+			const FClassTemplate* Class = Classes.Find(ClassPath);
+			for (int32 Index = 0; Class && Index < Class->PointSelectors.Num(); ++Index)
+			{
+				FString Last;
+				for (const FTemplateComponent& Component : Class->Components)
+				{
+					if (Component.Kind != EComponentKind::SpawnPoint || !(Component.Weight > 0.0) || !Class->PointSelectors[Index].Contains(Component.Variable) || Result.Contains(Component.Variable))
+					{
+						continue;
+					}
+					if (!Last.IsEmpty())
+					{
+						Result.Add(Last);
+					}
+					Last = Component.Variable;
+				}
+			}
+			return Result;
 		}
 
 		TArray<const FSpawnPoint*> FindSpawners(EElement Type, bool bActiveOnly) const
@@ -1118,7 +1503,7 @@ namespace
 			TArray<const FSpawnPoint*> Result;
 			for (const FSpawnPoint& Point : SpawnPoints)
 			{
-				if (Point.IsSpawner(Type) && (!bActiveOnly || Point.bActive))
+				if (Point.IsSpawner(Type) && !Point.bLostRandomizer && (!bActiveOnly || Point.bActive))
 				{
 					Result.Add(&Point);
 				}
@@ -1131,14 +1516,204 @@ namespace
 			int32 Placed = 0;
 			for (const FSpawnPoint* Point : Points)
 			{
-				const FString ClassPath = SelectClass(Point->GetElements(), Point->Elements ? FString() : DefaultClass, Stream);
+				FString ClassPath = SelectClass(Point->GetElements(), Point->Elements ? FString() : DefaultClass, Stream);
+				if (ClassPath.IsEmpty() && !Input.bCue4ParseRules)
+				{
+					// The game gives a selected spawner the class of its population, or takes the first element when no element has a weight.
+					ClassPath = !DefaultClass.IsEmpty() || Point->GetElements().IsEmpty() ? DefaultClass : Point->GetElements()[0].ClassPath;
+				}
 				Placed += AddActor(GetElementName(Type), Point->Name, ClassPath, Point->Transform) ? 1 : 0;
 			}
 			return Placed;
 		}
 
+		// The populations by the game's rules. The game registers the spawners and points of tiles and pieces; those of Blueprints nested in them follow their default.
+		void PlaceGameplayElementsOfGame()
+		{
+			const FPopulationSettings& Settings = Input.Settings;
+			FRandomStream ElementStream = MakeStream(Input.Seed, ERandomStream::ActorSelection);
+			TArray<const FSpawnPoint*> Chosen;
+			TArray<EElement> Types;
+			const int32 FirstActor = Layout.Actors.Num();
+
+			auto Finish = [&](EElement Type, int32 Target, const FGamePopulation& Population, int32 Candidates, const FString& DefaultClass)
+			{
+				AddPass(GetElementName(Type), Target, Candidates, PlaceSelected(Type, Population.GetSelected(), DefaultClass, ElementStream));
+				Chosen.Append(Population.GetSelected());
+				Types.Add(Type);
+			};
+
+			{
+				const TArray<const FSpawnPoint*> Spawners = FindRegistered(EElement::Hatch);
+				FGamePopulation Population(Spawners, Settings);
+				FRandomStream Stream = MakeStream(Input.Seed, ERandomStream::HatchSelection);
+				Population.SelectCount(Input.HatchCount, Settings.HatchProximity, Settings.OutOfProximityFactor, true, Stream);
+				Finish(EElement::Hatch, Input.HatchCount, Population, Spawners.Num(), FString());
+			}
+
+			{
+				FRandomStream CountStream = MakeStream(Input.Seed, ERandomStream::ChestCount);
+				const float CurveValue = Input.ChestCurve ? Input.ChestCurve(CountStream.GetFraction()) : 0.f;
+				const int32 Count = FMath::Max(0, static_cast<int32>(FMath::RoundHalfFromZero(CurveValue)) + Input.ChestCountModifier);
+				const TArray<const FSpawnPoint*> Spawners = FindRegistered(EElement::Searchable);
+				FGamePopulation Population(Spawners, Settings);
+				Population.RaiseWeights(1.0);
+				FRandomStream Stream = MakeStream(Input.Seed, EElement::Searchable);
+				// The first chest is a population of its own; each population draws its number first.
+				Stream.GetFraction();
+				Population.SelectCount(FMath::Min(Count, 1), Settings.ChestProximity, Settings.OutOfProximityFactor, true, Stream);
+				Stream.GetFraction();
+				Population.SelectCount(FMath::Max(0, Count - 1), Settings.ChestProximity, Settings.OutOfProximityFactor, true, Stream);
+				Finish(EElement::Searchable, Count, Population, Spawners.Num(), FString());
+			}
+
+			for (const FPopulationRange& Range : Input.Managed)
+			{
+				const int32 Minimum = FMath::Max(0, Range.Min);
+				const int32 Maximum = FMath::Max(0, Range.Max);
+				const TArray<const FSpawnPoint*> Spawners = FindRegistered(Range.Type);
+				FGamePopulation Population(Spawners, Settings);
+				if (Range.Type == EElement::MeatLocker_Small && bHasBasement)
+				{
+					Population.AdjustWeights(BasementLocation, Settings.HookProximityToBasement, 0.f);
+				}
+				FRandomStream Stream = MakeStream(Input.Seed, Range.Type);
+				Population.SelectSpaced(Minimum, Maximum, FMath::Max(0.f, Range.MinDistance), Stream);
+				Finish(Range.Type, Minimum, Population, Spawners.Num(), Range.DefaultClass);
+			}
+
+			PlaceGenerators();
+
+			for (const FPopulationRange& Range : Input.Populations)
+			{
+				if (!IsGamePopulation(Range))
+				{
+					continue;
+				}
+				const TArray<const FSpawnPoint*> Spawners = FindRegistered(Range.Type);
+				FGamePopulation Population(Spawners, Settings);
+				FRandomStream Stream = MakeStream(Input.Seed, Range.Type);
+				const int32 Minimum = FMath::Max(0, Range.Min);
+				const int32 Maximum = FMath::Max(Minimum, Range.Max);
+				const int32 Count = Spawners.IsEmpty() ? 0 : Minimum + static_cast<int32>(Stream.GetFraction() * (Maximum - Minimum + 1));
+				Population.SelectCount(Count, Range.Type == EElement::Totems ? Settings.TotemProximity : 0.f, Settings.OutOfProximityFactor, Range.Type == EElement::Totems, Stream);
+				Finish(Range.Type, Count, Population, Spawners.Num(), Range.DefaultClass);
+			}
+
+			Types.Add(EElement::BreakableWalls);
+			PlaceUnselected(Types, Chosen, FirstActor, ElementStream);
+		}
+
+		// Theme spawners have no count of their own: all of them spawn.
+		static bool IsGamePopulation(const FPopulationRange& Range)
+		{
+			return Range.Type != EElement::ThemeSpawner && Range.Type != EElement::Searchable;
+		}
+
+		int32 GetGeneratorCount() const
+		{
+			if (Input.GeneratorCount > 0)
+			{
+				return Input.GeneratorCount;
+			}
+			const int32 Players = FMath::Min(FMath::Max(Input.PlayerCount, 1), Input.MaxSurvivors + Input.MaxKillers);
+			return FMath::Max(1, Players + Input.ExtraGeneratorCount - Input.MaxKillers);
+		}
+
+		void PlaceGenerators()
+		{
+			TArray<const FSpawnPoint*> Points;
+			for (const FSpawnPoint& Point : SpawnPoints)
+			{
+				if (Point.Component->Kind == EComponentKind::SpawnPoint && Point.Component->bInteractable && IsRegistered(Point))
+				{
+					Points.Add(&Point);
+				}
+			}
+			FGamePopulation Population(Points, Input.Settings);
+			FRandomStream Stream = MakeProceduralStream(Input.Seed, static_cast<int32>(ERandomStream::SpawnPoints) + InteractablePointType);
+			const int32 Count = GetGeneratorCount();
+			// The game passes no factor for near points here, so they always drop out.
+			Population.SelectCount(Count, Input.Settings.GeneratorProximity, 0.f, true, Stream);
+			GeneratorPoints = Population.GetSelected();
+			int32 Placed = 0;
+			for (const FSpawnPoint* Point : GeneratorPoints)
+			{
+				Placed += AddActor(TEXT("Generator"), Point->Name, Point->Component->bNoPole ? Input.GeneratorNoPoleClass : Input.GeneratorClass, Point->Transform) ? 1 : 0;
+			}
+			AddPass(TEXT("Generator"), Count, Points.Num(), Placed);
+		}
+
+		// Spawners of these types that took no part in a selection spawn when they are active; an inactive one spawns its deactivated element.
+		// The actors placed since FirstActor bring active spawners of their own.
+		void PlaceUnselected(const TArray<EElement>& Types, const TArray<const FSpawnPoint*>& Chosen, int32 FirstActor, FRandomStream& Stream)
+		{
+			int32 Candidates = 0, Placed = 0;
+			for (const FSpawnPoint& Point : SpawnPoints)
+			{
+				const EElement Type = Point.Component->Type;
+				if (Point.Component->Kind != EComponentKind::Spawner || Point.Component->SpawnCountMax < 0 || !Types.Contains(Type) || Chosen.Contains(&Point))
+				{
+					continue;
+				}
+				const bool bActive = Point.bActive && (Type == EElement::BreakableWalls || !IsRegistered(Point));
+				const TArray<FWeightedClass>& Elements = bActive || Point.bLostRandomizer ? Point.GetElements() : Point.Component->Deactivated;
+				if (Elements.IsEmpty() || (Point.bLostRandomizer && !Point.Elements))
+				{
+					continue;
+				}
+				++Candidates;
+				Placed += AddActor(GetElementName(Type), Point.Name, SelectClass(Elements, FString(), Stream), Point.Transform) ? 1 : 0;
+			}
+			int32 RoundEnd = Layout.Actors.Num();
+			for (int32 Index = FirstActor, Depth = 0; Index < RoundEnd && Depth < MaxClassDepth;)
+			{
+				const FActorPlacement Actor = Layout.Actors[Index];
+				TArray<FString> Ancestry;
+				VisitClassTree(Actor.ClassPath, Actor.Name, Actor.Transform, nullptr, Ancestry,
+					[&](const FTemplateComponent& Component, const FTransform& Transform, const FString& Name, bool bActive, bool)
+					{
+						if (Component.Kind == EComponentKind::Spawner && bActive && Component.SpawnCountMax >= 0 && Types.Contains(Component.Type) && !Component.Activated.IsEmpty())
+						{
+							++Candidates;
+							Placed += AddActor(GetElementName(Component.Type), Name, SelectClass(Component.Activated, FString(), Stream), Transform) ? 1 : 0;
+						}
+					},
+					[](const FTemplateComponent&, const FString&, const FTransform&, const FString&, bool) {});
+				if (++Index == RoundEnd)
+				{
+					RoundEnd = Layout.Actors.Num();
+					++Depth;
+				}
+			}
+			AddPass(TEXT("FixedElements"), Candidates, Candidates, Placed);
+		}
+
+		bool IsRegistered(const FSpawnPoint& Point) const
+		{
+			return Point.bDirect && Point.Host < Layout.Hosts.Num() && Point.GetWeight() > 0.0;
+		}
+
+		TArray<const FSpawnPoint*> FindRegistered(EElement Type) const
+		{
+			TArray<const FSpawnPoint*> Result;
+			for (const FSpawnPoint& Point : SpawnPoints)
+			{
+				if (Point.Component->Kind == EComponentKind::Spawner && Point.Component->Type == Type && IsRegistered(Point))
+				{
+					Result.Add(&Point);
+				}
+			}
+			return Result;
+		}
+
 		void PlaceGameplayElements()
 		{
+			if (!Input.bCue4ParseRules)
+			{
+				PlaceGameplayElementsOfGame();
+				return;
+			}
 			const FPopulationSettings& Settings = Input.Settings;
 			FRandomStream ElementStream = MakeStream(Input.Seed, ERandomStream::ActorSelection);
 
@@ -1440,6 +2015,10 @@ namespace
 				auto IsType = [Type](const FPopulationRange& Candidate) { return Candidate.Type == Type; };
 				const FPopulationRange* Range = Input.Managed.FindByPredicate(IsType);
 				Range = Range ? Range : Input.Populations.FindByPredicate(IsType);
+				if (!Input.bCue4ParseRules && Range && IsGamePopulation(*Range))
+				{
+					continue;
+				}
 				TArray<const FSpawnPoint*> Spawners = FindSpawners(Type, Range == nullptr);
 				Spawners.RemoveAll([](const FSpawnPoint* Point) { return !Point->GetElements().ContainsByPredicate([](const FWeightedClass& Element) { return HasUsableWeight(Element) && !Element.ClassPath.IsEmpty(); }); });
 				if (Spawners.IsEmpty())

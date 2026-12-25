@@ -58,7 +58,6 @@ namespace
 	const TCHAR* GeneratorNoPoleClassPath = TEXT("/Game/Blueprints/GameplayElements/Interactable/Generator/GeneratorNoPole.GeneratorNoPole_C");
 
 	// Counts used when GameTypeModifierDefaults has no usable value. A negative generator count there means that the match rules decide.
-	constexpr int32 DefaultGeneratorCount = 7;
 	constexpr int32 DefaultHatchCount = 1;
 	constexpr int32 DefaultEscapeDoorCount = 2;
 	const TCHAR* LightingFolder = TEXT("Lighting");
@@ -791,12 +790,17 @@ namespace
 			ReadSetting(TEXT("HeightAmplifier"), Input.Settings.HeightAmplifier);
 			ReadSetting(TEXT("HeightAmplifierActivationHeight"), Input.Settings.HeightAmplifierActivationHeight);
 			ReadSetting(TEXT("QuadTileWeightRateOfDecay"), Input.QuadrantWeightDecay);
+			float ExtraGenerators = static_cast<float>(Input.ExtraGeneratorCount);
+			ReadSetting(TEXT("ExtraGeneratorCount"), ExtraGenerators);
+			Input.ExtraGeneratorCount = static_cast<int32>(ExtraGenerators);
 		}
 		else
 		{
 			UE_LOG(LogDbdMapGenerator, Warning, TEXT("Map Generator: %s not found, using the native defaults of the level builder"), LevelGeneratorClassPath);
 		}
-		Input.GeneratorCount = ReadCountModifier(TEXT("GeneratorCount"), DefaultGeneratorCount, 0);
+		Input.GeneratorCount = ReadCountModifier(TEXT("GeneratorCount"), 0, 0);
+		Input.MaxSurvivors = ReadCountModifier(TEXT("MaxSurvivorsToStartMatch"), Input.MaxSurvivors, 0);
+		Input.MaxKillers = ReadCountModifier(TEXT("MaxKillersToStartMatch"), Input.MaxKillers, 0);
 		Input.HatchCount = ReadCountModifier(TEXT("EscapeHatchCount"), DefaultHatchCount, 0);
 		Input.ChestCountModifier = ReadCountModifier(TEXT("InGameChestCountModifier"), 0, MIN_int32);
 		Input.GeneratorClass = GeneratorClassPath;
@@ -1100,7 +1104,8 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		Actor->SetActorLabel(FString::Printf(TEXT("%s_%d_%d"), *Tile.Name, Placement.X, Placement.Y));
 		Actor->SetFolderPath(FName(TilesFolder));
 		TileActors.Add(Actor);
-		ElementInput.Tiles.Add({ Tile.Class->GetPathName(), Transform, Tile.Type == Types.Blocker, Placement.X, Placement.Y, Placement.Flags, Placement.BlockWidth, Placement.BlockHeight });
+		const bool bBasement = Layout.bBasement && TileActors.Num() - 1 == Layout.ExitCount; // the first tile after the exits
+		ElementInput.Tiles.Add({ Tile.Class->GetPathName(), Transform, Tile.Type == Types.Blocker, Placement.X, Placement.Y, Placement.Flags, Placement.BlockWidth, Placement.BlockHeight, bBasement });
 	}
 
 	FElementStats ElementStats;
