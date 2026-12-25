@@ -22,7 +22,7 @@ All game data comes from the mounted containers through the asset registry and r
 - Tile catalogue: the Blueprint classes in the theme's tile folder and in `00-Common`, sub-folders included, that are children of `/Script/DeadByDaylight.Tile`, sorted by package path without case. Cooked packages hold only the generated class, so the registry is searched for both `UBlueprint` and `UBlueprintGeneratedClass`; only names with `_TL_` or `Tile` are loaded. A tile whose name ends with an `_eventTileSuffix` of a `LevelGen_EventSubstitutionsDB` table (`_Calm`, `_Cake`, ...) belongs to an event or a game mode and is left out, unless the tilemap's name ends the same way. The class default object supplies `Type`, `Density`, `Path`, `Number`, `Dimension`, `Weight`, `MaximumCount`, `MinimumSpacing`, `MaximumSpacing`, `TypeSpacing`, `DiagonalSpacing`, `SpawnPriorityTier`, `PlaceHolder`, `Replacement`, `BasementType` and `AvailableEscapeTypes`. Classes whose default object has `IsOutOfWorldTile` set are left out and counted.
 - Lighting: the row of `LevelGen_LightDataDB` named like the theme gives `LightingDetailsHighUltra` or `LightingDetailsLowMedium`, each with a `LightBlueprint` (an actor class, spawned at the origin) and a `LightAmbiance` (an `AmbianceManagerDataAsset`). For an ambiance asset the generator spawns the `GMAmbianceManagerActor` and, for each component property of the asset (post process, directional light, sky light, height fog, sky dome, adaptive shadow map source, cull distance volume, volumetric cloud, sky atmosphere), copies the component's values onto the actor's component property of the same class. A theme can have either or both.
 - `Paradise`: `/Game/Maps/Paradise` is the game's post-game (end-of-match scoreboard) scene. The game's `ProceduralLevel` streams it as an always-loaded sublevel, and the generator adds it the same way. Its actors lie in the negative x/y quadrant about 10000 units below the map plane; it does not surround the map.
-- Class templates: the components of a tile, piece or prop Blueprint come from its construction script nodes, base class first and depth first, with the overrides of the child classes. Used are `ActorSpawner` (`Type`, `ActivatedSceneElement`, `DeactivatedSceneElement`, `ActivatedByDefault`, `Weight`, `SpawnCountMax`, `SpawnPriorityTier`, `Cost`, `WeightInfluenceable`, `WeightInfluencer`, component tags), `TileSpawnPoint`, `ObjectRandomizer` and `ActorSpawnerRandomizer`, `ActorVariationSpawner`, child actor components, and the simple collision of static mesh components.
+- Class templates: the components of a tile, piece or prop Blueprint come from its construction script nodes, base class first and depth first, with the overrides of the child classes. Used are `ActorSpawner` (`Type`, `ActivatedSceneElement`, `DeactivatedSceneElement`, `ActivatedByDefault`, `Weight`, `SpawnCountMax`, `SpawnPriorityTier`, `Cost`, `WeightInfluenceable`, `WeightInfluencer`, `Visualization`, component tags), `TileSpawnPoint`, `ObjectRandomizer` and `ActorSpawnerRandomizer`, `ActorVariationSpawner`, child actor components, the simple collision of static mesh and box components, and the transform of the root component.
 - Blueprint scripts: the sides of a border tile, the spawners of a randomizer and the reactions of a tile to a generator are assigned in Blueprint functions (`UserConstructionScript`, `OnSetSpawnObject`). The reader parses their bytecode; it does not run it.
 - `ProceduralGenerationData`: `QuadrantSpawnTypeProperties`, `QuadrantSpawnCategories`, `ElementsPopulation`, `ManagedElementsPopulation`, and the curve `SurvivorItemPopulationProbability` (chest count).
 - `ProceduralMaps`: the row named like the tilemap, from any root, overrides counts and distances of hooks (`Hook...`) and pallets (`BookShelves...`) and the counts of living world objects; `-1` means no override.
@@ -57,20 +57,28 @@ Orientation (stream 6): a tile larger than one cell draws one of the blocks that
 
 ## Pieces and elements
 
-Everything after the tiles is laid out as data first (`ProceduralElementLayout`, no engine objects) and spawned afterwards. Randomizers, generators, hooks, pallets, totems, chests, the hatch, tile lights and living world objects are selected by the game's rules ([Selection](#selection)); the other passes follow CUE4Parse's `ProceduralMaps` code, except where this page says otherwise. `FElementLayoutInput::bCue4ParseRules` switches every pass to CUE4Parse's rules; it is off and serves the offline comparison. Actors are labelled `<Category>_<n>` in the folder `Elements/<Category>`. `NoElements` (or the window check box) skips all of it and leaves the bare tiles.
+Everything after the tiles is laid out as data first (`ProceduralElementLayout`, no engine objects) and spawned afterwards. Quadrant pieces, selection, content and edge objects follow the game's rules; border sides, variations and generator rules follow CUE4Parse's `ProceduralMaps` code, except where this page says otherwise. `FElementLayoutInput::bCue4ParseRules` switches every pass to CUE4Parse's rules; it is off and serves the offline comparison. Actors are labelled `<Category>_<n>` in the folder `Elements/<Category>`. `NoElements` (or the window check box) skips all of it and leaves the bare tiles.
 
-A pass draws from `MakeProceduralStream(Seed, <index>)`. The game's indices are: tile seeds 5, chest count 11, hatch 15, a population of type `t` 21 + `t` (`EGameplayElementType`), spawn points of type `t` 46 + `t` (`ETileSpawnPointType`, generators 51). Quadrant pieces 7, the choice of an element's class 20 and edge objects 59 are CUE4Parse's; CUE4Parse states that its list is guessed.
+A pass draws from `MakeProceduralStream(Seed, <index>)`. The game's indices are: tile seeds 5, quadrant pieces 7, chest count 11, hatch 15, a population of type `t` 21 + `t` (`EGameplayElementType`), spawn points of type `t` 46 + `t` (`ETileSpawnPointType`, generators 51), basement content 57, edge objects 59, late content 60.
 
-1. Border sides: a border tile's spawner for a side is active when the neighbour cell on that side, turned with the tile, is a Blocker. Inactive sides stay empty.
+1. Border sides: a border tile's spawner for a side is active when the neighbour cell on that side, turned with the tile, is a Blocker.
 2. Variations: on a cell with a tag, the `ActorVariationSpawner` components use the first class of that tag; without a tag or a match, the component's default class.
-3. Quadrant pieces: the paths around a grid vertex enclose a square, a 2x1 or 1x2 rectangle or an L shape. The tile at the corner names a category (`QCT_*` tag) and the shape a pool; a piece is chosen by weight, and its weight is multiplied by `QuadTileWeightRateOfDecay` after each use. The yaw follows the long axis, then the sixth layer.
-4. Basement: on the tile the tile layout chose for it, at the tile's first `MeatLocker_Big` spawner with an element. The other `MeatLocker_Big` spawners put their deactivated element (a floor or a cap) in place. `Basement_Attachments` use the activated element on the basement's tile and the deactivated one elsewhere.
-5. Randomizers: a randomizer activates a random number of its spawners and can give each its own elements. Every tile has its own stream: its seed is the state of stream 5 after as many draws as tiles were placed before it. The tile's construction script draws from it first, then each randomizer its number and its spawners. A randomizer without spawners draws nothing. Generic spawners spawn at once (category `Randomized`), the others keep the result for their own pass. Quadrant pieces use stream 20.
-6. Populations: see [Selection](#selection).
-7. Edge objects: all active spawners in random order, highest tier first, each only when its collision overlaps nothing outside its own tile.
-8. Generator rules: a tile that reacts to a generator at a tagged point spawns the matching wall, or loses the door of a point without one.
-9. Other element types (theme spawners and types without a population): a random count within the type's range in the game data, else every spawner that is active by default. This pass is the generator's own.
-10. Content: every active generic spawner in the placed Blueprints, at any depth, spawns one of its elements by weight. A spawner's `Visualization` is an editor preview (often a `BP_Editor_*` stand-in) and is not used in any pass, so a spawner without elements spawns nothing. CUE4Parse draws the preview class first. Elements under a `SpecialEvents` folder are left out.
+3. Quadrant pieces: see [Quadrant pieces](#quadrant-pieces).
+4. Basement: on the tile the tile layout chose for it, at the tile's first `MeatLocker_Big` spawner by name with an element. That tile's `Basement_Attachments` are active, those of other tiles are not.
+5. Randomizers: a randomizer activates a random number of its spawners and can give each its own elements. Every tile and piece has its own stream. The seed of a tile is the state of stream 5 after as many draws as tiles were placed before it. The construction script draws from it first, then each randomizer, by name, its number and its spawners. A randomizer without spawners draws nothing.
+6. Populations: see [Selection](#selection). A selection only sets which spawners are active.
+7. Generator rules: a tile that reacts to a generator at a tagged point spawns the matching wall, or loses the door of a point without one.
+8. Content: see [Content](#content).
+9. Edge objects: see [Edge objects](#edge-objects).
+10. Theme spawners: all of them, active.
+
+### Quadrant pieces
+
+- The corners of the cells are visited row by row (bottom right, bottom left, top left, top right). From a corner whose two sides are paths, the paths around it are followed clockwise. When they return to the start, the number of steps per direction gives the shape (`QuadrantSpawnTypeProperties`: square, 2x1 or 1x2 rectangle); otherwise the corner is an L shape when both neighbour corners are free. A corner belongs to one shape. Cells of the type Building hold no piece.
+- The pieces are chosen cell by cell, row by row. The corner is turned back by the yaw of the cell, the random turn of its path included. The tile's first spawner, by name, with the tag of that corner (`Quadrant_*`) places the piece; its weight does not matter. Its `QCT_*` tag names the category, the shape the pool.
+- One draw of stream 7 chooses a piece by weight. The weight of the chosen one is multiplied by `QuadTileWeightRateOfDecay` for the rest of the map, and the stream skips ten draws.
+- The yaw is that of the spawner plus the turn of the shape. A rectangle is turned to its long axis. The sixth layer then forces a yaw that fits the axis; a rectangle that it turns moves by one cell.
+- The transform of the root component of a piece's class is put on that of the spawner (`BP_Quad_Hos_Sqr_Bed_0P_01` is turned by 90 degrees this way).
 
 ### Selection
 
@@ -96,12 +104,34 @@ The types, in the game's order:
 - Players are the survivors and the killer, from 1 to `MaxSurvivorsToStartMatch` + `MaxKillersToStartMatch`. The default is 5, a full trial, which gives 7 generators; `Players=<n>` of the console command sets the number, for example 3 for a match of two survivors.
 - A `TileSpawnPointSelector` keeps one of the spawn points it lists and sets the weight of the others to 0. The game's draw does not stop at the hit, so with equal weights the last point in component order stays.
 - Breakable walls: every active one.
-- A chosen spawner without a usable element gets the class of its population, else its first element. The replacements of a theme (`SubstitutionElements`, for example the hooks of `Ion`) are not applied.
-- Spawners of these types with the weight 0 spawn when they are active, inactive ones spawn their deactivated element.
+- A chosen spawner without a usable element gets the class of its population. The elements of the chosen spawners are replaced by those of the theme (`SubstitutionElements` of its row, for example the hooks of `Ion`).
+- The other spawners of these types are inactive.
+- A generator has the class its spawn point names (`ObjectSpawnModifier`: `GeneratorShort`, `GeneratorIndoor`, `GeneratorNoPole`), else `GeneratorStandard`.
+
+### Content
+
+Every spawner of the tiles, the pieces and the basement places one of its elements: of `ActivatedSceneElement` when it is active, else of `DeactivatedSceneElement`.
+
+- On a cell without a path, a spawner tagged `NoSpawnOutside` is inactive when the three neighbour cells on its side of the tile (beside, above or below, and diagonal) are Blockers or lie off the map.
+- The spawners of a tile are taken by name, in the order of `FName`: the text without case, then the number. Its stream, in the state its randomizers left, advances once per spawner.
+- A spawner that may spawn (`SpawnCountMax` not used up) gives its actor a stream of its own, whose seed is the state of the parent stream plus 1. The parent stream then advances once more.
+- One draw of the new stream chooses the element: the fraction times the sum of the weights is walked through the list. An entry without a class is passed over when the walk ends on it. A spawner without elements draws nothing.
+- The placed actor continues with the same stream: its randomizers draw first, then its spawners follow in construction order by the same rules, without the additional draw. Spawners of child actors do not spawn.
+- A piece has the seed its spawner's stream had after the choice; the pieces' spawners draw from a stream that starts at the seed of stream 7 plus 1.
+- A spawner's `Visualization` is an editor preview and is not placed. Elements under a `SpecialEvents` folder are left out.
+
+### Edge objects
+
+The spawners of the type `EdgeObjects` on tiles and pieces (door frames, fences, trees, hay stacks) that are active and have a weight are shuffled with stream 59 and sorted by their number of component tags, most first, with the engine's sort, which is not stable. Each one is placed unless its size blocks it. The size is that of the static meshes of the preview class that stop pawns, widened by 125 units (`CharacterCollisionRadius`), as boxes along the world axes. It is blocked by
+
+- collision of another tile or of its actors with the tag `BorderObject` or `SpawnCheckCollision`, on the component, its actor or the component of its child actor;
+- a placed edge object of another tile, an `EdgeObjectsBlocker` spawner or an active spawner tagged `BorderObject`;
+- for an object without tags, a place of a chest, hook, totem, hatch, pallet or generator of another tile, used or not, as a box of 225 units to each side.
+
+An object with a tag other than `BorderObject` and `NoSpawnOutside`, such as `DoorFrame`, is blocked only by things with the same tag. The seed of an object's stream is the state of stream 59 plus 2; only placed objects advance the stream.
 
 ### Notes
 
-- Generators use `GeneratorNoPole` at points whose preview is a generator without pole, else `GeneratorStandard`.
 - Exit gates are content of the escape tiles; elements that are escape Blueprints under `Interactable/Escape` get the category `ExitGate`.
 - Survivor, killer and item spawn points spawn nothing.
 - A pass without its data places nothing and is logged; the map is still saved.

@@ -5,6 +5,7 @@
 
 #include "ProceduralClassReader.h"
 
+#include "Components/BoxComponent.h"
 #include "Components/ChildActorComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -14,6 +15,7 @@
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/StaticMesh.h"
 #include "GameDataReflection.h"
+#include "GameFramework/Actor.h"
 #include "MapGenerator.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "UObject/Script.h"
@@ -208,14 +210,27 @@ namespace
 		return ReadSoftPathField(Struct, Container, Field, Path) && !Path.IsNull() ? Path.ToString() : FString();
 	}
 
-	// Simple collision of a visible, colliding mesh component as boxes relative to the component.
+	// First entry of an array of soft classes, empty when there is none.
+	FString ReadFirstPath(const UStruct* Struct, const void* Container, const TCHAR* Field)
+	{
+		const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Struct->FindPropertyByName(FName(Field)));
+		const FSoftObjectProperty* ItemProperty = ArrayProperty ? CastField<FSoftObjectProperty>(ArrayProperty->Inner) : nullptr;
+		if (!ItemProperty)
+		{
+			return FString();
+		}
+		FScriptArrayHelper Helper(ArrayProperty, ArrayProperty->ContainerPtrToValuePtr<void>(Container));
+		const FSoftObjectPath Path = Helper.Num() > 0 ? ItemProperty->GetPropertyValue(Helper.GetRawPtr(0)).ToSoftObjectPath() : FSoftObjectPath();
+		return Path.IsNull() ? FString() : Path.ToString();
+	}
+
+	// Simple collision of a colliding mesh component as boxes relative to the component.
 	TArray<FBox> ReadCollisionBoxes(const UStaticMeshComponent* Component)
 	{
 		TArray<FBox> Boxes;
 		const UStaticMesh* Mesh = Component->GetStaticMesh();
 		const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
-		if (!Body || !Component->GetVisibleFlag() || Component->bHiddenInGame
-			|| Component->BodyInstance.GetCollisionProfileName() == FName(TEXT("NoCollision")) || Component->BodyInstance.GetCollisionEnabled(false) == ECollisionEnabled::NoCollision)
+		if (!Body || Component->BodyInstance.GetCollisionProfileName() == FName(TEXT("NoCollision")) || Component->BodyInstance.GetCollisionEnabled(false) == ECollisionEnabled::NoCollision)
 		{
 			return Boxes;
 		}
@@ -229,6 +244,14 @@ namespace
 			const FVector Extent(Box.X * 0.5, Box.Y * 0.5, Box.Z * 0.5);
 			Shapes.Add(FBox(-Extent, Extent).TransformBy(Box.GetTransform()));
 		}
+		for (const FKSphereElem& Sphere : Body->AggGeom.SphereElems)
+		{
+			Shapes.Add(Sphere.CalcAABB(FTransform::Identity, 1.f));
+		}
+		for (const FKSphylElem& Capsule : Body->AggGeom.SphylElems)
+		{
+			Shapes.Add(Capsule.CalcAABB(FTransform::Identity, 1.f));
+		}
 		const UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Component);
 		if (!Instanced)
 		{
@@ -240,6 +263,31 @@ namespace
 			{
 				Boxes.Add(Shape.TransformBy(FTransform(Instance.Transform)));
 			}
+		}
+		return Boxes;
+	}
+
+	// One box around the simple collision of a mesh component that stops pawns, per instance and relative to the component.
+	TArray<FBox> ReadPreviewBounds(const UStaticMeshComponent* Component)
+	{
+		TArray<FBox> Boxes;
+		const UBodySetup* Body = Component->GetStaticMesh() ? Component->GetStaticMesh()->GetBodySetup() : nullptr;
+		if (!Body || Body->AggGeom.GetElementCount() == 0 || Component->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block)
+		{
+			return Boxes;
+		}
+		FBoxSphereBounds Bounds;
+		Body->AggGeom.CalcBoxSphereBounds(Bounds, FTransform::Identity);
+		if (const UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Component))
+		{
+			for (const FInstancedStaticMeshInstanceData& Instance : Instanced->PerInstanceSMData)
+			{
+				Boxes.Add(Bounds.GetBox().TransformBy(FTransform(Instance.Transform)));
+			}
+		}
+		else
+		{
+			Boxes.Add(Bounds.GetBox());
 		}
 		return Boxes;
 	}
@@ -495,6 +543,7 @@ FProceduralClassReader::FProceduralClassReader()
 	, PointSelectorClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.TileSpawnPointSelector")))
 	, RandomizerClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ObjectRandomizer")))
 	, VariationSpawnerClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.ActorVariationSpawner")))
+	, TileClass(LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.Tile")))
 {
 }
 
@@ -531,8 +580,33 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 	Template->ClassPath = Class->GetPathName();
 	const TArray<UBlueprintGeneratedClass*> Chain = GetBlueprintChain(Class);
 
-	// The first component is the actor's root: the spawn transform replaces its authored one.
-	bool bHasRoot = false;
+	// The root is the native one, else the first component. Transforms are relative to it.
+	const AActor* DefaultActor = Cast<AActor>(Class->GetDefaultObject());
+	const USceneComponent* NativeRoot = DefaultActor ? DefaultActor->GetRootComponent() : nullptr;
+	bool bHasRoot = NativeRoot != nullptr;
+	Template->bNativeRoot = bHasRoot;
+	Template->bTile = TileClass && Class->IsChildOf(TileClass);
+	Template->RootTransform = NativeRoot ? NativeRoot->GetRelativeTransform() : FTransform::Identity;
+	for (const FName& Tag : DefaultActor ? DefaultActor->Tags : TArray<FName>())
+	{
+		Template->ActorTags.Add(Tag.ToString());
+	}
+	// Components the game takes for the size of a preview: the meshes at the root nodes of the class's own script, or what hangs directly below the other root nodes.
+	TSet<const USCS_Node*> PreviewNodes;
+	if (const UBlueprintGeneratedClass* Own = Chain.Num() > 0 ? Chain.Last() : nullptr; Own && Own->SimpleConstructionScript)
+	{
+		for (const USCS_Node* Root : Own->SimpleConstructionScript->GetRootNodes())
+		{
+			if (Root && Cast<UStaticMeshComponent>(Root->ComponentTemplate))
+			{
+				PreviewNodes.Add(Root);
+			}
+			else if (Root)
+			{
+				PreviewNodes.Append(Root->GetChildNodes());
+			}
+		}
+	}
 	TMap<FName, FTransform> TransformsByName;
 	TMap<const UObject*, FString> SpawnerVariables;
 	TArray<TPair<FString, const USceneComponent*>> Randomizers;
@@ -546,13 +620,23 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 		FTransform Transform = InheritedParent ? *InheritedParent : NodeParent;
 		if (const USceneComponent* Component = Cast<USceneComponent>(Node->GetActualComponentTemplate(Class)))
 		{
-			Transform = bHasRoot ? Component->GetRelativeTransform() * Transform : FTransform::Identity;
-			bHasRoot = true;
+			if (bHasRoot)
+			{
+				Transform = Component->GetRelativeTransform() * Transform;
+			}
+			else
+			{
+				Template->RootTransform = Component->GetRelativeTransform();
+				Transform = FTransform::Identity;
+				bHasRoot = true;
+			}
 			TransformsByName.Add(Node->GetVariableName(), Transform);
 
 			FTemplateComponent Entry;
 			Entry.Variable = Node->GetVariableName().ToString();
 			Entry.Transform = Transform;
+			Entry.RelativeTransform = Component->GetRelativeTransform();
+			Entry.bPreviewPart = PreviewNodes.Contains(Node);
 			for (const FName& Tag : Component->ComponentTags)
 			{
 				Entry.Tags.Add(Tag.ToString());
@@ -572,6 +656,7 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 				Entry.bInfluencer = ReadBool(ComponentClass, Component, TEXT("WeightInfluencer"), true);
 				Entry.Activated = ReadElements(ComponentClass, Component, TEXT("ActivatedSceneElement"));
 				Entry.Deactivated = ReadElements(ComponentClass, Component, TEXT("DeactivatedSceneElement"));
+				Entry.Preview = ReadPath(ComponentClass, Component, TEXT("Visualization"));
 				SpawnerVariables.Add(Component, Entry.Variable);
 			}
 			else if (SpawnPointClass && Component->IsA(SpawnPointClass))
@@ -581,6 +666,7 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 				ReadEnumNameField(ComponentClass, Component, TEXT("TileSpawnPointType"), PointType);
 				Entry.bInteractable = PointType == TEXT("InteractableObject");
 				Entry.bNoPole = ReadPath(ComponentClass, Component, TEXT("Visualization")).Contains(TEXT("NoPole"));
+				Entry.ObjectClass = ReadFirstPath(ComponentClass, Component, TEXT("ObjectSpawnModifier"));
 				Entry.Weight = ReadDouble(ComponentClass, Component, TEXT("Weight"), 1.0);
 				Entry.PriorityTier = ReadInt(ComponentClass, Component, TEXT("_spawnPriorityTier"), 1);
 				Entry.bInfluenceable = ReadBool(ComponentClass, Component, TEXT("_weightInfluenceable"), true);
@@ -627,7 +713,21 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 			{
 				Entry.Kind = EComponentKind::StaticMesh;
 				Entry.Boxes = ReadCollisionBoxes(Mesh);
-				bUsed = !Entry.Boxes.IsEmpty();
+				if (Entry.bPreviewPart)
+				{
+					Entry.PreviewBounds = ReadPreviewBounds(Mesh);
+				}
+				bUsed = !Entry.Boxes.IsEmpty() || !Entry.PreviewBounds.IsEmpty();
+			}
+			else if (const UBoxComponent* Box = Cast<UBoxComponent>(Component))
+			{
+				// Boxes that keep edge objects away.
+				Entry.Kind = EComponentKind::StaticMesh;
+				bUsed = Box->BodyInstance.GetCollisionEnabled(false) != ECollisionEnabled::NoCollision;
+				if (bUsed)
+				{
+					Entry.Boxes.Add(FBox(-Box->GetUnscaledBoxExtent(), Box->GetUnscaledBoxExtent()));
+				}
 			}
 			else
 			{

@@ -35,4 +35,5 @@ private:
 	UClass* PointSelectorClass = nullptr;
 	UClass* RandomizerClass = nullptr;
 	UClass* VariationSpawnerClass = nullptr;
+	UClass* TileClass = nullptr;
 };

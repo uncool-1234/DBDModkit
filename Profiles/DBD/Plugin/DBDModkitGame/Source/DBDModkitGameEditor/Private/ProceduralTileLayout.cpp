@@ -135,7 +135,7 @@ namespace
 		{
 			Occupants.Init(INDEX_NONE, MapWidth * MapHeight);
 			Counts.SetNumZeroed(Catalogue.Num());
-			TurnPaths(Seed);
+			CellYaws = BuildCellYaws(Cells, Types.Blocker, Seed);
 		}
 
 		FTileLayout Build(int32 Seed, int32 ExitCount)
@@ -147,32 +147,6 @@ namespace
 		}
 
 	private:
-		// Yaw of every cell: none without a path, else the flags of the path tile and a random turn where the path has a symmetry.
-		void TurnPaths(int32 Seed)
-		{
-			FRandomStream Stream = MakeProceduralStream(Seed, PathTurnStream);
-			CellYaws.Init(NoYaw, Cells.Num());
-			for (int32 Index = 0; Index < Cells.Num(); ++Index)
-			{
-				const FCellData& Cell = Cells[Index];
-				if (!Cell.bValid || Cell.Path == PathNone)
-				{
-					continue;
-				}
-				int32 Yaw = 0;
-				YawFromFlags(Cell.Flags, Yaw);
-				if (Cell.Path == PathCrossroads)
-				{
-					Yaw += Stream.RandHelper(4) * 90;
-				}
-				else if (Cell.Path == PathStraight && Cell.Type != Types.Blocker)
-				{
-					Yaw += Stream.RandHelper(2) * 180;
-				}
-				CellYaws[Index] = Yaw % 360;
-			}
-		}
-
 		int32 CellIndex(int32 X, int32 Y) const { return Y * MapWidth + X; }
 		bool IsInside(int32 X, int32 Y) const { return X >= 0 && X < MapWidth && Y >= 0 && Y < MapHeight; }
 
@@ -579,6 +553,33 @@ namespace
 		FTileLayout Layout;
 	};
 }
+
+	TArray<int32> BuildCellYaws(const TArray<FCellData>& Cells, int32 BlockerType, int32 Seed)
+	{
+		FRandomStream Stream = MakeProceduralStream(Seed, PathTurnStream);
+		TArray<int32> CellYaws;
+		CellYaws.Init(NoYaw, Cells.Num());
+		for (int32 Index = 0; Index < Cells.Num(); ++Index)
+		{
+			const FCellData& Cell = Cells[Index];
+			if (!Cell.bValid || Cell.Path == PathNone)
+			{
+				continue;
+			}
+			int32 Yaw = 0;
+			YawFromFlags(Cell.Flags, Yaw);
+			if (Cell.Path == PathCrossroads)
+			{
+				Yaw += Stream.RandHelper(4) * 90;
+			}
+			else if (Cell.Path == PathStraight && Cell.Type != BlockerType)
+			{
+				Yaw += Stream.RandHelper(2) * 180;
+			}
+			CellYaws[Index] = Yaw % 360;
+		}
+		return CellYaws;
+	}
 
 	FRandomStream MakeProceduralStream(int32 Seed, int32 StreamIndex)
 	{
