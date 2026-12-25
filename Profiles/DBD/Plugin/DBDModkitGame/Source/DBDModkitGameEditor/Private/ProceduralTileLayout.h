@@ -111,6 +111,9 @@ namespace ProceduralLayout
 		return FVector2D(CellOrigin.X + (X + (BlockWidth - 1) * 0.5) * TileSize.X, CellOrigin.Y + (Y + (BlockHeight - 1) * 0.5) * TileSize.Y);
 	}
 
+	// Yaw of every cell of a map: INDEX_NONE without a path, else the flags of the path tile and a random turn where the path has a symmetry.
+	TArray<int32> BuildCellYaws(const TArray<FCellData>& Cells, int32 BlockerType, int32 Seed);
+
 	// Tile layout of the game for a seed: exits, the tile that holds the basement, then every free cell in shuffled order. Catalogue is sorted by package path without case.
 	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 ExitCount);
 }
