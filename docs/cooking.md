@@ -26,6 +26,17 @@ Shader code: with `bShareMaterialShaderCode=False` in the project's `Config/Defa
 
 Log line: `Modkit: <n> packages from mounted containers recorded as base game (<s> skipped: no mount point), <ms> ms.` (DBD 10.2.2: 185028 packages, 0 skipped, about 3 s.)
 
+## Cook server loop
+
+`-CookServerLoop=<dir>` on the command line above keeps the cook commandlet running, so further cooks skip the process start (mounting the game, generating the native types). `Cook Content` in the editor does not use it; it starts a process per cook.
+
+- After each cook the commandlet unloads the packages it loaded from project files (the editor can save them while it waits), writes the number of finished requests to `<dir>\done` and waits for the file `<dir>\request`.
+- The text of `request` is one of: `quit` (the commandlet exits); `pak:<UnrealPak arguments>` (UnrealPak runs in the same process, then the commandlet waits again); anything else (the cook runs again with the same command line). Write the file under another name and rename it to `request`. The commandlet deletes it when it has read it.
+- Before a further cook the asset registry rescans the content roots inside the project folder, so added, changed and removed assets count. Game packages stay loaded.
+- A request is finished when the number in `done` has gone up by one. The log line is `CookServerLoop: request <n> finished, waiting for <dir>/request`.
+- Each cook is a full cook of the request: it deletes the previous output of the platform first.
+- Timing on the dev project (two folders, 32 packages): 39 s for a cook in a new process, 20 s for a further cook in the loop.
+
 ## Cook check
 
 Suzie lists the project packages a cook leaves out. Every `.uasset`/`.umap` under `<Project>\Content` and `<Project>\Plugins` falls in one of:

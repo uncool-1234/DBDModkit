@@ -169,6 +169,17 @@ public:
 				.AutoHeight()
 				.Padding(0.f, 0.f, 0.f, 6.f)
 				[
+					SNew(SCheckBox)
+					.IsChecked_Lambda([this]() { return bPlaytest ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bPlaytest = State == ECheckBoxState::Checked; })
+					[
+						SNew(STextBlock).Text(LOCTEXT("PlaytestLabel", "Survivor play test"))
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.f, 0.f, 0.f, 6.f)
+				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot()
 					.AutoWidth()
@@ -346,6 +357,7 @@ private:
 		Settings.OutputPackage = Output;
 		Settings.bLowLighting = SelectedQuality.IsValid() && *SelectedQuality == LowQualityLabel;
 		Settings.bPopulateElements = bPopulateElements;
+		Settings.bPlaytest = bPlaytest;
 
 		FString Error;
 		bool bGenerated = false;
@@ -377,6 +389,7 @@ private:
 	int32 Seed = 1;
 	bool bOutputEdited = false;
 	bool bPopulateElements = true;
+	bool bPlaytest = true;
 	bool bSettingOutput = false;
 	FText Status;
 };

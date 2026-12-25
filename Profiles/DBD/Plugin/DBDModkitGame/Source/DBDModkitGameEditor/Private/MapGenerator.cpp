@@ -24,6 +24,9 @@
 #include "Math/Vector2D.h"
 #include "Misc/Crc.h"
 #include "Misc/PackageName.h"
+#include "GameFramework/PlayerStart.h"
+#include "GameFramework/WorldSettings.h"
+#include "Playtest/DbdPlaytestGameMode.h"
 #include "PaperTileLayer.h"
 #include "PaperTileMap.h"
 #include "UObject/UnrealType.h"
@@ -851,6 +854,66 @@ namespace
 		return Moved;
 	}
 
+	// TileSpawnPoint components of the tile actors: tile by tile, each tile's components by name.
+	TArray<USceneComponent*> CollectTileSpawnPoints(const TArray<AActor*>& TileActors, const UClass* SpawnPointClass)
+	{
+		TArray<USceneComponent*> SpawnPoints;
+		for (AActor* Tile : TileActors)
+		{
+			TArray<USceneComponent*> Components;
+			Tile->GetComponents(Components);
+			Components.Sort([](const USceneComponent& A, const USceneComponent& B) { return A.GetName() < B.GetName(); });
+			for (USceneComponent* Component : Components)
+			{
+				if (Component->IsA(SpawnPointClass))
+				{
+					SpawnPoints.Add(Component);
+				}
+			}
+		}
+		return SpawnPoints;
+	}
+
+	// Places the play test's player start on a Survivor spawn point, or at the world origin when the tiles have none.
+	// The point is drawn with its own stream, so the element picks are unaffected. Returns the number of Survivor spawn points.
+	int32 SpawnPlaytestStart(UWorld* World, const TArray<AActor*>& TileActors, int32 Seed)
+	{
+		FVector Location = FVector::ZeroVector;
+		FRotator Rotation = FRotator::ZeroRotator;
+		TArray<USceneComponent*> Survivors;
+		if (UClass* SpawnPointClass = LoadObject<UClass>(nullptr, TEXT("/Script/DeadByDaylight.TileSpawnPoint")))
+		{
+			for (USceneComponent* Point : CollectTileSpawnPoints(TileActors, SpawnPointClass))
+			{
+				FString PointType;
+				if (ReadEnumNameField(SpawnPointClass, Point, TEXT("TileSpawnPointType"), PointType) && PointType == TEXT("Survivor"))
+				{
+					Survivors.Add(Point);
+				}
+			}
+		}
+		if (Survivors.IsEmpty())
+		{
+			UE_LOG(LogDbdMapGenerator, Log, TEXT("Map Generator: no Survivor spawn point, play test starts at the world origin"));
+		}
+		else
+		{
+			FRandomStream PlayStream(Seed);
+			const USceneComponent* Point = Survivors[PlayStream.RandRange(0, Survivors.Num() - 1)];
+			Location = Point->GetComponentLocation();
+			Rotation = FRotator(0.f, Point->GetComponentRotation().Yaw, 0.f);
+		}
+		Location += FVector(0.f, 0.f, 100.f);
+
+		if (APlayerStart* Start = World->SpawnActor<APlayerStart>(APlayerStart::StaticClass(), Location, Rotation))
+		{
+			Start->SetActorLabel(TEXT("PlayerStart_Survivor"));
+			Start->SetFolderPath(FName(TEXT("Playtest")));
+		}
+		World->GetWorldSettings()->DefaultGameMode = ADbdPlaytestGameMode::StaticClass();
+		return Survivors.Num();
+	}
+
 	// Lays out and spawns everything but the tiles.
 	FElementStats PopulateElements(UWorld* World, const TArray<AActor*>& TileActors, const FElementLayoutInput& Input)
 	{
@@ -1167,6 +1230,12 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		}
 	}
 
+	int32 SurvivorStarts = 0;
+	if (Settings.bPlaytest)
+	{
+		SurvivorStarts = SpawnPlaytestStart(World, TileActors, Settings.Seed);
+	}
+
 	const bool bBackdropOk = UEditorLevelUtils::AddLevelToWorld(World, ParadisePackage, ULevelStreamingAlwaysLoaded::StaticClass()) != nullptr;
 	if (!bBackdropOk)
 	{
@@ -1179,9 +1248,9 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	UE_LOG(LogDbdMapGenerator, Log,
-		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d placeHolders=%d escapes=%d basement=%d unmappedFlip=%d elements=%d elementsFailed=%d exitGates=%d movedComponents=%d missingClasses=%d depthOnlyHidden=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d placeHolders=%d escapes=%d basement=%d unmappedFlip=%d elements=%d elementsFailed=%d exitGates=%d movedComponents=%d missingClasses=%d depthOnlyHidden=%d playtest=%d survivorStarts=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
 		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), Layout.CoveredCount, Layout.UnresolvedCells.Num(), Layout.PlaceHolderCount,
-		EscapeCount, Layout.bBasement ? 1 : 0, UnmappedFlipCount, ElementStats.Spawned, ElementStats.Failed, ElementStats.ExitGates, ElementStats.MovedComponents, ElementStats.MissingClasses, DepthOnlyHidden, *LightingSummary,
+		EscapeCount, Layout.bBasement ? 1 : 0, UnmappedFlipCount, ElementStats.Spawned, ElementStats.Failed, ElementStats.ExitGates, ElementStats.MovedComponents, ElementStats.MissingClasses, DepthOnlyHidden, Settings.bPlaytest ? 1 : 0, SurvivorStarts, *LightingSummary,
 		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
 
 	return true;

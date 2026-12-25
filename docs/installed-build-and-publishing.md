@@ -78,6 +78,10 @@ Each stage writes `<WorkDir>\state\<stage>.done` holding a fingerprint of its in
 
 The smoke test runs on the build machine. Before handing a release out, follow [setup-other-machine.md](setup-other-machine.md) on a machine that is not the build machine: setup, first start, a material instance and the Material Editor of a cooked material, `Suzie.VerifyNativeTypes`. Harmless log noise: PIX, Wintab, STUN, VisionOS icon, autogen delete.
 
+## Possible further trims
+
+Files the release contains and could do without, with sizes; none of it is removed today: [installed-build-trim-options.md](installed-build-trim-options.md).
+
 ## Installed layout
 
 `UnrealEngine-5.7.4-DBD\Engine\Plugins\Modkit\Suzie` (plugin, `Profiles`, `Tools`), `UnrealEngine-5.7.4-DBD\Engine\Plugins\Modkit\DBDModkitGame`. `Register Engine.bat` registers the engine folder as `DBDModkit-5.7.4` under `HKCU\Software\Epic Games\Unreal Engine\Builds`, the `EngineAssociation` of the template's `.uproject`.

@@ -1,0 +1,174 @@
+#include "Playtest/DbdPlaytestPlayerController.h"
+
+#include "Camera/CameraComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "InputCoreTypes.h"
+#include "Math/RotationMatrix.h"
+#include "UnrealClient.h"
+
+DEFINE_LOG_CATEGORY(LogDbdPlaytest);
+
+namespace
+{
+	constexpr float MouseScale = 0.5f;
+	constexpr float WalkMoveSpeed = 226.f;
+	constexpr float SprintMoveSpeed = 400.f;
+}
+
+void ADbdPlaytestPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// The editor viewport captures the mouse by itself only after a click into it; this input mode requests the capture and the focus at the start.
+	SetInputMode(FInputModeGameOnly());
+	SetShowMouseCursor(false);
+}
+
+void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+
+	ACharacter* Survivor = Cast<ACharacter>(InPawn);
+	if (!Survivor)
+	{
+		return;
+	}
+
+	if (USpringArmComponent* SpringArm = Survivor->FindComponentByClass<USpringArmComponent>())
+	{
+		SpringArm->bUsePawnControlRotation = true;
+	}
+	if (UCameraComponent* Camera = Survivor->FindComponentByClass<UCameraComponent>())
+	{
+		Camera->bUsePawnControlRotation = false;
+	}
+
+	// The anim instance's multithreaded update reads the variables written in PlayerTick, so this controller ticks before the mesh.
+	USkeletalMeshComponent* Mesh = Survivor->GetMesh();
+	Mesh->PrimaryComponentTick.AddPrerequisite(this, PrimaryActorTick);
+
+	// The survivor's mesh has no visible geometry, so a tick option that depends on it being rendered would freeze the pose of the parts.
+	Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
+	Cosmetics.Start(Survivor);
+	Animation.Start(Survivor);
+}
+
+void ADbdPlaytestPlayerController::UpdateRotation(float DeltaTime)
+{
+	// The engine applies and clears RotationInput inside PlayerTick, after this frame's input was read; mouse look must be added here.
+	float DeltaX = 0.f, DeltaY = 0.f;
+	GetInputMouseDelta(DeltaX, DeltaY);
+	RotationInput.Yaw += DeltaX * MouseScale;
+	RotationInput.Pitch += DeltaY * MouseScale;
+	Super::UpdateRotation(DeltaTime);
+}
+
+void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+
+	ACharacter* Survivor = Cast<ACharacter>(GetPawn());
+	if (!Survivor)
+	{
+		return;
+	}
+
+	ApplyInput(Survivor);
+	ApplyCosmeticKeys(Survivor);
+
+	Animation.Tick(Survivor);
+	Cosmetics.Tick(Survivor);
+
+	const UWorld* World = GetWorld();
+	if (World && World->GetTimeSeconds() >= NextDiagnosticsTime)
+	{
+		NextDiagnosticsTime = World->GetTimeSeconds() + 1.0;
+		Animation.LogDiagnostics(Survivor);
+		Cosmetics.LogDiagnostics(Survivor);
+		const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+		const FViewport* Viewport = LocalPlayer && LocalPlayer->ViewportClient ? LocalPlayer->ViewportClient->Viewport : nullptr;
+		UE_LOG(LogDbdPlaytest, Verbose, TEXT("Playtest: mouse capture=%d focus=%d controlRotation=%s"),
+			Viewport && Viewport->HasMouseCapture(), Viewport && Viewport->HasFocus(), *GetControlRotation().ToCompactString());
+	}
+}
+
+void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
+{
+	const float Forward = (IsInputKeyDown(EKeys::W) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::S) ? 1.f : 0.f);
+	const float Right = (IsInputKeyDown(EKeys::D) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::A) ? 1.f : 0.f);
+	const FRotationMatrix YawMatrix(FRotator(0.f, GetControlRotation().Yaw, 0.f));
+	if (Forward != 0.f)
+	{
+		Survivor->AddMovementInput(YawMatrix.GetUnitAxis(EAxis::X), Forward);
+	}
+	if (Right != 0.f)
+	{
+		Survivor->AddMovementInput(YawMatrix.GetUnitAxis(EAxis::Y), Right);
+	}
+
+	// The crouched speed is a value of its own (MaxWalkSpeedCrouched), so sprint has no effect while crouched.
+	Survivor->GetCharacterMovement()->MaxWalkSpeed = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift) ? SprintMoveSpeed : WalkMoveSpeed;
+
+	if (WasInputKeyJustPressed(EKeys::C))
+	{
+		if (Survivor->bIsCrouched)
+		{
+			Survivor->UnCrouch();
+		}
+		else
+		{
+			Survivor->GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
+			Survivor->Crouch();
+		}
+	}
+}
+
+void ADbdPlaytestPlayerController::ApplyCosmeticKeys(ACharacter* Survivor)
+{
+	FString Worn;
+	const FKey PartKeys[FDbdPlaytestCosmetics::PartCount] = { EKeys::One, EKeys::Two, EKeys::Three };
+	for (int32 Part = 0; Part < FDbdPlaytestCosmetics::PartCount; ++Part)
+	{
+		if (WasInputKeyJustPressed(PartKeys[Part]))
+		{
+			Worn = Cosmetics.StepItem(Survivor, Part, 1);
+		}
+	}
+	if (WasInputKeyJustPressed(EKeys::Four))
+	{
+		Worn = Cosmetics.StepOutfit(Survivor, -1);
+	}
+	if (WasInputKeyJustPressed(EKeys::Five))
+	{
+		Worn = Cosmetics.StepOutfit(Survivor, 1);
+	}
+	if (!Worn.IsEmpty())
+	{
+		constexpr uint64 MessageKey = 0x504C4159;
+		GEngine->AddOnScreenDebugMessage(MessageKey, 3.f, FColor::White, Worn);
+	}
+}
+
+bool ADbdPlaytestPlayerController::PlaytestOutfit(FName OutfitId)
+{
+	ACharacter* Survivor = Cast<ACharacter>(GetPawn());
+	return Survivor && Cosmetics.WearOutfit(Survivor, OutfitId);
+}
+
+bool ADbdPlaytestPlayerController::PlaytestItem(FName ItemId)
+{
+	ACharacter* Survivor = Cast<ACharacter>(GetPawn());
+	return Survivor && Cosmetics.WearItem(Survivor, ItemId);
+}
+
+void ADbdPlaytestPlayerController::PlaytestCosmetics()
+{
+	Cosmetics.LogList();
+}
