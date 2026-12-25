@@ -11,12 +11,14 @@
 #include "Components/ChildActorComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SkinnedMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
+#include "Engine/SkinnedAsset.h"
 #include "Engine/StaticMesh.h"
 #include "GameDataReflection.h"
 #include "GameFramework/Actor.h"
@@ -156,6 +158,38 @@ namespace
 			Chain.Insert(Current, 0);
 		}
 		return Chain;
+	}
+
+	// Place of a component below the root, for the components attached to it.
+	struct FParentPlace
+	{
+		TArray<FTransform> Links; // relative transforms from the root, or from the last detached component, down to the component
+		const USceneComponent* Component = nullptr;
+		EComponentMobility::Type Mobility = EComponentMobility::Static;
+		bool bDetached = false;
+	};
+
+	// Socket or bone of a component in the pose an actor is spawned with. A skinned component that is not registered has no pose of its own.
+	FTransform GetSocketPlace(const USceneComponent* Component, FName Socket)
+	{
+		const USkinnedMeshComponent* Skinned = Cast<USkinnedMeshComponent>(Component);
+		const USkinnedAsset* Asset = Skinned ? Skinned->GetSkinnedAsset() : nullptr;
+		return Asset ? FTransform(Asset->GetComposedRefPoseMatrix(Socket)) : Component->GetSocketTransform(Socket, RTS_Component);
+	}
+
+	bool IsMirrored(const FTransform& Transform)
+	{
+		return Transform.GetScale3D().GetMin() < 0.0;
+	}
+
+	// Mobility of a native component of a Blueprint class. The component of the native class's default object has the game's value; the one of the Blueprint's default
+	// object has only what the Blueprint changed, on top of the defaults of the component class.
+	EComponentMobility::Type GetNativeMobility(const USceneComponent* Component, const TArray<UBlueprintGeneratedClass*>& Chain)
+	{
+		const UClass* NativeClass = Chain.IsEmpty() ? nullptr : Chain[0]->GetSuperClass();
+		const USceneComponent* Native = NativeClass ? Cast<USceneComponent>(StaticFindObjectFast(USceneComponent::StaticClass(), NativeClass->GetDefaultObject(), Component->GetFName())) : nullptr;
+		const bool bUnchanged = Component->Mobility == Component->GetClass()->GetDefaultObject<USceneComponent>()->Mobility;
+		return Native && bUnchanged ? Native->Mobility : Component->Mobility;
 	}
 
 	const UFunction* FindOwnFunction(const UClass* Class, const TCHAR* Name)
@@ -765,34 +799,62 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 			}
 		}
 	}
-	TMap<FName, FTransform> TransformsByName;
+	TMap<FName, FParentPlace> PlacesByName;
+	FParentPlace RootPlace;
+	RootPlace.Component = NativeRoot;
+	if (NativeRoot)
+	{
+		RootPlace.Mobility = GetNativeMobility(NativeRoot, Chain);
+	}
 	TMap<const UObject*, FString> SpawnerVariables;
 	TArray<TPair<FString, const USceneComponent*>> Randomizers;
-	TFunction<void(const USCS_Node*, const FTransform&)> Visit = [&](const USCS_Node* Node, const FTransform& NodeParent)
+	TFunction<void(const USCS_Node*, const FParentPlace&)> Visit = [&](const USCS_Node* Node, const FParentPlace& NodeParent)
 	{
 		if (!Node)
 		{
 			return;
 		}
-		const FTransform* InheritedParent = Node->ParentComponentOrVariableName.IsNone() ? nullptr : TransformsByName.Find(Node->ParentComponentOrVariableName);
-		FTransform Transform = InheritedParent ? *InheritedParent : NodeParent;
+		const FParentPlace* InheritedParent = Node->ParentComponentOrVariableName.IsNone() ? nullptr : PlacesByName.Find(Node->ParentComponentOrVariableName);
+		FParentPlace Place = InheritedParent ? *InheritedParent : NodeParent;
 		if (const USceneComponent* Component = Cast<USceneComponent>(Node->GetActualComponentTemplate(Class)))
 		{
 			if (bHasRoot)
 			{
-				Transform = Component->GetRelativeTransform() * Transform;
+				if (Component->Mobility == EComponentMobility::Static && Place.Mobility != EComponentMobility::Static)
+				{
+					Place.Links.Reset();
+					Place.bDetached = true;
+				}
+				else if (Place.Component && !Node->AttachToName.IsNone() && Place.Component->DoesSocketExist(Node->AttachToName))
+				{
+					Place.Links.Add(GetSocketPlace(Place.Component, Node->AttachToName));
+				}
+				Place.Links.Add(Component->GetRelativeTransform());
 			}
 			else
 			{
 				Template->RootTransform = Component->GetRelativeTransform();
-				Transform = FTransform::Identity;
 				bHasRoot = true;
 			}
-			TransformsByName.Add(Node->GetVariableName(), Transform);
+			Place.Component = Component;
+			Place.Mobility = Component->Mobility;
+			PlacesByName.Add(Node->GetVariableName(), Place);
+			if (Place.Links.IsEmpty())
+			{
+				RootPlace = Place;
+			}
 
 			FTemplateComponent Entry;
 			Entry.Variable = Node->GetVariableName().ToString();
-			Entry.Transform = Transform;
+			for (const FTransform& Link : Place.Links)
+			{
+				Entry.Transform = Link * Entry.Transform;
+			}
+			Entry.bDetached = Place.bDetached;
+			if (Place.Links.ContainsByPredicate(&IsMirrored))
+			{
+				Entry.MirroredLinks = Place.Links;
+			}
 			Entry.RelativeTransform = Component->GetRelativeTransform();
 			Entry.bPreviewPart = PreviewNodes.Contains(Node);
 			for (const FName& Tag : Component->ComponentTags)
@@ -935,7 +997,7 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 		}
 		for (const USCS_Node* Child : Node->GetChildNodes())
 		{
-			Visit(Child, Transform);
+			Visit(Child, Place);
 		}
 	};
 	for (const UBlueprintGeneratedClass* Current : Chain)
@@ -944,7 +1006,7 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 		{
 			for (const USCS_Node* Root : Current->SimpleConstructionScript->GetRootNodes())
 			{
-				Visit(Root, FTransform::Identity);
+				Visit(Root, RootPlace);
 			}
 		}
 	}

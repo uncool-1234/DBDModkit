@@ -858,7 +858,7 @@ namespace
 			for (const FTemplateComponent& Expected : Template->Components)
 			{
 				USceneComponent* const* Component = Components.FindByPredicate([&Expected](const USceneComponent* Candidate) { return Candidate->GetName() == Expected.Variable; });
-				const FTransform Transform = Expected.Transform * TileActors[Index]->GetActorTransform();
+				const FTransform Transform = Expected.GetPlace(TileActors[Index]->GetActorTransform());
 				++Compared;
 				if (!Component || !(*Component)->GetComponentLocation().Equals(Transform.GetLocation(), 1.0) || !(*Component)->GetComponentQuat().Equals(Transform.GetRotation(), 0.01))
 				{

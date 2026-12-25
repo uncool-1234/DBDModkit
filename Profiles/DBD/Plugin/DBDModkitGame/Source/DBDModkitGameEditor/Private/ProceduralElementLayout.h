@@ -84,8 +84,27 @@ namespace ProceduralLayout
 	{
 		FString Variable;
 		EComponentKind Kind = EComponentKind::Spawner;
-		FTransform Transform; // relative to the actor
+		FTransform Transform; // relative to the actor, or in the world when detached
+		// The engine attaches no static component to a parent that is not static: it keeps its relative transform as its place in the world, wherever the actor is.
+		bool bDetached = false;
+		// Relative transforms from the root down to the component, only when one of them mirrors: the engine's product of mirrored transforms depends on the order.
+		TArray<FTransform> MirroredLinks;
 		TArray<FString> Tags;
+
+		// Place in the world on an actor at a transform.
+		FTransform GetPlace(const FTransform& Actor) const
+		{
+			if (bDetached || MirroredLinks.IsEmpty())
+			{
+				return bDetached ? Transform : Transform * Actor;
+			}
+			FTransform Place = Actor;
+			for (const FTransform& Link : MirroredLinks)
+			{
+				Place = Link * Place;
+			}
+			return Place;
+		}
 
 		// Spawner; the weight, tier and influence fields are shared with SpawnPoint.
 		EElement Type = EElement::Generic;

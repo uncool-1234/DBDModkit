@@ -1127,7 +1127,7 @@ namespace
 					FHostState Piece;
 					Piece.Name = FString::Printf(TEXT("Quadrant_%d_%d_%d"), Quadrant.X, Quadrant.Y, Quadrant.Corner);
 					Piece.ClassPath = ClassPath;
-					const FTransform SpawnTransform = GetSpawnTransform(ClassPath, OrientRoom(Spawner.Transform * Layout.Hosts[TileIndex].Transform, Quadrant));
+					const FTransform SpawnTransform = GetSpawnTransform(ClassPath, OrientRoom(Spawner.GetPlace(Layout.Hosts[TileIndex].Transform), Quadrant));
 					Piece.Transform = GetActorTransform(ClassPath, SpawnTransform);
 					// The piece gets the state of its spawner's stream after the choice of the element.
 					FRandomStream PieceStream = MakeChildStream(PieceSeeds);
@@ -1246,7 +1246,7 @@ namespace
 					}
 					FSpawnPoint& Point = Candidates.AddDefaulted_GetRef();
 					Point.Component = &Component;
-					Point.Transform = Component.Transform * Hosts[Index].Transform;
+					Point.Transform = Component.GetPlace(Hosts[Index].Transform);
 					Point.Host = Index;
 				}
 			}
@@ -1292,7 +1292,7 @@ namespace
 					const bool bBasementHost = Selected.Num() > 0 && Selected[0]->Host == Index;
 					const FString ClassPath = SelectClass(bBasementHost ? Component.Activated : Component.Deactivated, FString(), ElementStream);
 					const FString Name = Hosts[Index].Name + TEXT("_") + Component.Variable;
-					const FTransform Transform = Component.Transform * Hosts[Index].Transform;
+					const FTransform Transform = Component.GetPlace(Hosts[Index].Transform);
 					if (AddActor(TEXT("Basement_Attachments"), Name, ClassPath, Transform))
 					{
 						Hosts.Add({ Name, ClassPath, Transform, Index, nullptr });
@@ -1384,7 +1384,7 @@ namespace
 						{
 							FSpawnPoint& Point = Points.AddDefaulted_GetRef();
 							Point.Component = Spawner;
-							Point.Transform = Spawner->Transform * Host.Transform;
+							Point.Transform = Spawner->GetPlace(Host.Transform);
 						}
 					}
 					// A script can name a spawner twice: it is drawn once, but both entries count towards the population and take a content list.
@@ -1428,7 +1428,7 @@ namespace
 				{
 					const FString ClassPath = SelectClass(*Content.Value.Elements, FString(), Stream);
 					const FString Name = Host.Name + TEXT("_") + Content.Key;
-					const FTransform Transform = Content.Value.Component->Transform * Host.Transform;
+					const FTransform Transform = Content.Value.Component->GetPlace(Host.Transform);
 					if (AddActor(TEXT("Randomized"), Name, ClassPath, Transform))
 					{
 						Hosts.Add({ Name, ClassPath, Transform, HostIndex, nullptr });
@@ -1501,7 +1501,7 @@ namespace
 			for (const FTemplateComponent& Component : Class->Components)
 			{
 				const bool* Override = State ? State->Activation.Find(Component.Variable) : nullptr;
-				const FTransform ComponentTransform = Component.Transform * Transform;
+				const FTransform ComponentTransform = Component.GetPlace(Transform);
 				const FString ComponentName = Name + TEXT("_") + Component.Variable;
 				if (Override && !*Override)
 				{
@@ -2143,7 +2143,7 @@ namespace
 				{
 					LairName = State.Name + TEXT("_") + Spawner->Variable;
 					LairClass = Element->ClassPath;
-					const FTransform SpawnerTransform = Spawner->Transform * State.Transform;
+					const FTransform SpawnerTransform = Spawner->GetPlace(State.Transform);
 					LairTransform = GetSpawnTransform(LairClass, SpawnerTransform);
 					SpentSpawners.Add(LairName);
 					BasementLocation = SpawnerTransform.GetLocation() + SpawnerTransform.GetRotation().RotateVector(FVector(330.0, 210.0, 20.0));
@@ -2260,7 +2260,7 @@ namespace
 					const TArray<FWeightedClass>* const* Elements = Host.State->Elements.Find(Component.Variable);
 					FSpawnPoint& Point = SpawnPoints.AddDefaulted_GetRef();
 					Point.Component = &Component;
-					Point.Transform = Component.Transform * Host.Transform;
+					Point.Transform = Component.GetPlace(Host.Transform);
 					Point.bActive = Override ? *Override : Component.Kind != EComponentKind::Spawner || Component.bActivatedByDefault;
 					Point.Elements = Elements ? *Elements : nullptr;
 					Point.bLostRandomizer = Override && !*Override;
@@ -2293,7 +2293,7 @@ namespace
 					{
 						continue;
 					}
-					const FVector Location = (Spawner.Transform * State.Transform).GetLocation();
+					const FVector Location = Spawner.GetPlace(State.Transform).GetLocation();
 					const int32 SideX = Tile.X + (Location.X > Centre.X ? 1 : -1);
 					const int32 SideY = Tile.Y + (Location.Y > Centre.Y ? 1 : -1);
 					if (IsOutside(SideX, Tile.Y) && IsOutside(Tile.X, SideY) && IsOutside(SideX, SideY))
@@ -2347,7 +2347,7 @@ namespace
 			}
 			FRandomStream Stream = MakeChildStream(Parent);
 			const FString ClassPath = PickElement(List, Stream);
-			const FTransform Transform = GetSpawnTransform(ClassPath, Spawner.Transform * ActorTransform);
+			const FTransform Transform = GetSpawnTransform(ClassPath, Spawner.GetPlace(ActorTransform));
 			if (ClassPath.IsEmpty() || IsEventAsset(ClassPath) || !AddActor(GetElementName(Spawner.Type), Name, ClassPath, Transform))
 			{
 				return;
@@ -2403,7 +2403,7 @@ namespace
 				const FString* Variation = State ? State->Variations.Find(Component.Variable) : nullptr;
 				const bool* Override = State ? State->Activation.Find(Component.Variable) : nullptr;
 				const FString ComponentName = Name + TEXT("_") + Component.Variable;
-				const FTransform ComponentTransform = Component.Transform * Transform;
+				const FTransform ComponentTransform = Component.GetPlace(Transform);
 				if (Component.Kind == EComponentKind::ChildActor && !Variation)
 				{
 					const FClassTemplate* Child = Depth < MaxClassDepth && !(Override && !*Override) ? Classes.Find(Component.ChildClass) : nullptr;
@@ -2479,7 +2479,7 @@ namespace
 				Stream.GetUnsignedInt();
 				FRandomStream Child = MakeChildStream(Stream);
 				const FString ClassPath = PickElement(Late.Elements->IsEmpty() ? Late.Component->Activated : *Late.Elements, Child);
-				Placed += !ClassPath.IsEmpty() && AddActor(GetElementName(Late.Component->Type), Late.Name, ClassPath, Late.Component->Transform * Late.Transform) ? 1 : 0;
+				Placed += !ClassPath.IsEmpty() && AddActor(GetElementName(Late.Component->Type), Late.Name, ClassPath, Late.Component->GetPlace(Late.Transform)) ? 1 : 0;
 			}
 			if (Count > 0)
 			{
@@ -2551,7 +2551,7 @@ namespace
 			FEdgeSpawner Result;
 			Result.Component = &Component;
 			Result.Host = Host;
-			Result.Transform = Component.Transform * Layout.Hosts[Host].Transform;
+			Result.Transform = Component.GetPlace(Layout.Hosts[Host].Transform);
 			const FClassTemplate* Preview = Classes.Find(Component.Preview);
 			AddPreviewBounds(Component.Preview, Result.Transform, Preview && Preview->ActorTags.Contains(TEXT("NoOffsetOnOverlapCheck")) ? 0.0 : CharacterRadius, 0, Result.Bounds);
 			return Result;
@@ -2593,7 +2593,7 @@ namespace
 				TArray<FString> Tags = Component.Tags;
 				Tags.Append(Class->ActorTags);
 				Tags.Append(ParentTags);
-				const FTransform ComponentTransform = Component.Transform * Transform;
+				const FTransform ComponentTransform = Component.GetPlace(Transform);
 				if (bChild)
 				{
 					const FString* Variation = State && Component.Kind == EComponentKind::VariationSpawner ? State->Variations.Find(Component.Variable) : nullptr;
