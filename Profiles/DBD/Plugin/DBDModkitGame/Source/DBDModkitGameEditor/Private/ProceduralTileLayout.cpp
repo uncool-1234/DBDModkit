@@ -509,6 +509,20 @@ namespace
 		}
 		return Result;
 	}
+
+	// One draw per turnable placement, in placement order: one of the four yaws. The layers of the tilemap give these cells no orientation.
+	void TurnFreeTiles(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, const FTileTypes& Types, TArray<FPlacement>& Placements, FRandomStream& Stream)
+	{
+		const int32 Turns[] = { 0, FlagHorizontal | FlagDiagonal, FlagHorizontal | FlagVertical, FlagVertical | FlagDiagonal };
+		for (FPlacement& Placement : Placements)
+		{
+			const FCellData& Cell = Cells[Placement.Y * MapWidth + Placement.X];
+			if (Placement.BlockWidth == 1 && Placement.BlockHeight == 1 && !Catalogue[Placement.TileIndex].bEscape && Cell.Type != Types.Blocker && (Cell.Path == PathNone || Cell.Path == PathCrossroads) && Cell.Flags == 0)
+			{
+				Placement.Flags = Turns[Stream.RandHelper(static_cast<int32>(UE_ARRAY_COUNT(Turns)))];
+			}
+		}
+	}
 }
 
 	FRandomStream MakeProceduralStream(int32 Seed, int32 StreamIndex)
@@ -533,7 +547,7 @@ namespace
 		}
 	}
 
-	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 EscapeDoorCount)
+	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 EscapeDoorCount, bool bTurnTiles)
 	{
 		FTileLayout Layout;
 		TArray<FPlacement>& Placements = Layout.Placements;
@@ -598,6 +612,12 @@ namespace
 			{
 				Placements[Index] = Door;
 			}
+		}
+
+		if (bTurnTiles)
+		{
+			FRandomStream RotationStream = MakeProceduralStream(Seed, TileRotationStream);
+			TurnFreeTiles(Catalogue, Cells, MapWidth, Types, Placements, RotationStream);
 		}
 		return Layout;
 	}

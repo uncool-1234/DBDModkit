@@ -1031,9 +1031,8 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 		{
 			++UnmappedFlipCount;
 		}
-		const float CenterX = (Placement.X + Placement.BlockWidth * 0.5f - MapWidth * 0.5f) * CellWorldSize;
-		const float CenterY = (Placement.Y + Placement.BlockHeight * 0.5f - MapHeight * 0.5f) * CellWorldSize;
-		const FTransform Transform(FRotator(0.f, static_cast<float>(Yaw), 0.f), FVector(CenterX, CenterY, 0.f));
+		const FVector2D Centre = GetBlockCentre(ElementInput.CellOrigin, FVector2D(CellWorldSize, CellWorldSize), Placement.X, Placement.Y, Placement.BlockWidth, Placement.BlockHeight);
+		const FTransform Transform(FRotator(0.f, static_cast<float>(Yaw), 0.f), FVector(Centre.X, Centre.Y, 0.0));
 		FActorSpawnParameters SpawnParameters;
 		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		AActor* Actor = World->SpawnActor<AActor>(Tile.Class, Transform, SpawnParameters);

@@ -206,6 +206,7 @@ namespace ProceduralLayout
 		int32 BlockerType = 0;
 		int32 BuildingType = 0;
 		FVector2D TileSize = FVector2D(1600.0, 1600.0);
+		FVector2D CellOrigin = FVector2D(0.0, 0.0); // world position of the centre of cell (0, 0)
 		int32 Seed = 0;
 		TArray<FTileInstance> Tiles;
 

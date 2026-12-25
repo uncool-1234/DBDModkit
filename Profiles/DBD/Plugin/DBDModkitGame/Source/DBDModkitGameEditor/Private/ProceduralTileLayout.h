@@ -13,9 +13,12 @@ namespace ProceduralLayout
 	constexpr int32 DensityUnspecified = 0;
 	constexpr int32 DensityEmpty = 4;
 	constexpr int32 PathNone = 0;
+	constexpr int32 PathCrossroads = 4;
 
 	// Stream index of the tile selection in DBD's layout code. A stream of index i starts after i * 200 advances of the seed.
 	constexpr int32 TileSelectionStream = 4;
+	// Stream of the turns of single tiles without a path or with crossroads. The generator's own: no pass of CUE4Parse's list draws from it.
+	constexpr int32 TileRotationStream = 100;
 
 	// Paper2D flip flags as the game indexes them: horizontal 4, vertical 2, diagonal 1.
 	constexpr int32 FlagDiagonal = 1;
@@ -90,6 +93,13 @@ namespace ProceduralLayout
 	// Yaw of a placement from its flags: none 0, horizontal+diagonal 90, horizontal+vertical 180, vertical+diagonal 270. Other combinations give 0 and return false.
 	bool YawFromFlags(int32 Flags, int32& OutYaw);
 
+	// World position of the centre of a block of cells. CellOrigin is the centre of cell (0, 0).
+	inline FVector2D GetBlockCentre(const FVector2D& CellOrigin, const FVector2D& TileSize, int32 X, int32 Y, int32 BlockWidth, int32 BlockHeight)
+	{
+		return FVector2D(CellOrigin.X + (X + (BlockWidth - 1) * 0.5) * TileSize.X, CellOrigin.Y + (Y + (BlockHeight - 1) * 0.5) * TileSize.Y);
+	}
+
 	// Lays out all cells, then the escape doors. Catalogue is sorted by asset path (ordinal).
-	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 EscapeDoorCount);
+	// bTurnTiles gives a random quarter turn to each 1x1 tile that is no escape tile, on a cell without flags, without path or with Crossroads, that is not a Blocker.
+	FTileLayout BuildTileLayout(const TArray<FTileEntry>& Catalogue, const TArray<FCellData>& Cells, int32 MapWidth, int32 MapHeight, const FTileTypes& Types, int32 Seed, int32 EscapeDoorCount, bool bTurnTiles = true);
 }

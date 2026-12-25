@@ -654,8 +654,11 @@ namespace
 				{
 					continue;
 				}
+				// A single tile on a cell without flags can be turned by itself; its corners then follow its own flags.
+				const FTileInstance& Tile = Input.Tiles[TileIndex];
+				const bool bOwnYaw = !Tile.bBlocker && Tile.BlockWidth == 1 && Tile.BlockHeight == 1 && Input.Cells[CellIndex].Flags == 0;
 				int32 CellYaw = 0;
-				YawFromFlags(Input.Cells[CellIndex].Flags, CellYaw);
+				YawFromFlags(bOwnYaw ? Tile.Flags : Input.Cells[CellIndex].Flags, CellYaw);
 				const TCHAR* CornerTag = CornerTags[(Quadrant.Corner - CellYaw / 90 + 4) % 4];
 				for (const FTemplateComponent& Spawner : Class->Components)
 				{
@@ -754,8 +757,8 @@ namespace
 
 			FVector Location = Transform.GetLocation();
 			// Position relative to the centre of cell (0, 0).
-			const double GridX = Location.X - (1 - Input.MapWidth) * Input.TileSize.X * 0.5;
-			const double GridY = Location.Y - (1 - Input.MapHeight) * Input.TileSize.Y * 0.5;
+			const double GridX = Location.X - Input.CellOrigin.X;
+			const double GridY = Location.Y - Input.CellOrigin.Y;
 			const int32 CellX = static_cast<int32>(GridX / Input.TileSize.X);
 			const int32 CellY = static_cast<int32>(GridY / Input.TileSize.Y);
 			if (CellX >= 0 && CellX < Input.MapWidth && CellY >= 0 && CellY < Input.MapHeight)
