@@ -98,9 +98,12 @@ Present state of gaps; nothing here is a plan.
 
 ## Survivor play test
 
-- One survivor (Dwight). No interactions, injured, crawling, carried or dead states, no look-at of the head.
+- One survivor (Dwight). The only interactions are vaulting windows and pallets and pulling pallets down; a fallen pallet cannot be broken or lifted. No injured, crawling, carried or dead states, no look-at of the head.
 - A fall that starts while the survivor stands up from an earlier one shows the fall clips only after that clip: the graph has no transition from `LandHardOut` into a fall.
 - Movement and camera are not the game's: speeds are constants apart from the stagger after a fall, and the camera is the survivor Blueprint's spring arm on the control rotation.
+- Crouching does not lower the survivor's collision: the half height of the crouched capsule in the game's data is the standing one (80 cm).
+- Of a vault or a pull down only the data is the game's (times, distances, montages, limits). Which kind a movement gives is decided by the play test's own reading of that data, and the camera does not turn with it.
+- A window whose floor on one side is more than 60 cm below its definition, such as the low side of `WindowStandard_Jump_Steep`, can only be vaulted from the other side.
 - `bHardLinkChain`, a property of the game's `AnimNode_AnimDynamics`, has no effect; chains of accessories that use it can move differently than in the game.
 - The crowns of the heads `DF_Head01_4A` and `DF_Head01_5A` float tilted behind the head, and the tip of the hat of `DF_outfit_013` hangs back; neither is compared with the game.
 - Foot sliding is measured for walking only.

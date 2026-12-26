@@ -21,6 +21,9 @@ public:
 	// Lowers the movement speeds while the survivor staggers after a fall. Called each frame after MaxWalkSpeed is set.
 	void LimitMoveSpeed(ACharacter* Survivor) const;
 
+	// True while the survivor falls or staggers after a fall. A landing counts as falling until the next Tick, which starts the stagger.
+	bool IsFallingOrStaggering() const { return bFalling || StaggerTimeLeft > 0.0; }
+
 	void LogDiagnostics(ACharacter* Survivor);
 
 private:
