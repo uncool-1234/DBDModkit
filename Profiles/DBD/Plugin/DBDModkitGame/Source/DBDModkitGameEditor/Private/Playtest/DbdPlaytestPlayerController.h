@@ -18,6 +18,7 @@ public:
 	virtual void BeginPlay() override;
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void PlayerTick(float DeltaTime) override;
+	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 	virtual void UpdateRotation(float DeltaTime) override;
 
 	// Console commands during play. Ids are the row names of the game's cosmetic tables, listed by PlaytestCosmetics.
@@ -35,4 +36,6 @@ private:
 	FDbdPlaytestAnimation Animation;
 	FDbdPlaytestCosmetics Cosmetics;
 	double NextDiagnosticsTime = 0.0;
+	bool bCrouchToggled = false;
+	bool bCrouchWasHeld = false;
 };

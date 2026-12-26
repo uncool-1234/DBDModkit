@@ -5,6 +5,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -70,6 +71,15 @@ void ADbdPlaytestPlayerController::UpdateRotation(float DeltaTime)
 	Super::UpdateRotation(DeltaTime);
 }
 
+bool ADbdPlaytestPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	const bool bHandled = Super::InputKey(Params);
+	// Ctrl is held to crouch, so a key pressed with it is meant for the game. A key that is not reported as handled goes on to the editor's shortcuts
+	// when Play runs in a window of its own: Ctrl+Shift+W would open the Widget Reflector and take the focus.
+	const FModifierKeysState Modifiers = FSlateApplication::Get().GetModifierKeys();
+	return bHandled || (Modifiers.IsControlDown() && !Modifiers.IsAltDown());
+}
+
 void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
@@ -116,18 +126,22 @@ void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
 	// The crouched speed is a value of its own (MaxWalkSpeedCrouched), so sprint has no effect while crouched.
 	Survivor->GetCharacterMovement()->MaxWalkSpeed = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift) ? SprintMoveSpeed : WalkMoveSpeed;
 
+	const bool bCrouchHeld = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	if (WasInputKeyJustPressed(EKeys::C))
 	{
-		if (Survivor->bIsCrouched)
-		{
-			Survivor->UnCrouch();
-		}
-		else
-		{
-			Survivor->GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
-			Survivor->Crouch();
-		}
+		bCrouchToggled = !bCrouchToggled;
 	}
+	if (bCrouchWasHeld && !bCrouchHeld)
+	{
+		bCrouchToggled = false;
+	}
+	bCrouchWasHeld = bCrouchHeld;
+
+	// The movement component crouches and stands up to match this flag on every update, so standing up below a low ceiling happens once there is room.
+	// ACharacter::Crouch cannot be used for it: it has no effect while the survivor is still crouched below such a ceiling.
+	UCharacterMovementComponent* Movement = Survivor->GetCharacterMovement();
+	Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
+	Movement->bWantsToCrouch = bCrouchHeld || bCrouchToggled;
 }
 
 void ADbdPlaytestPlayerController::ApplyCosmeticKeys(ACharacter* Survivor)
