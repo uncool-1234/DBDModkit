@@ -59,6 +59,19 @@ void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
 
 	Cosmetics.Start(Survivor);
 	Animation.Start(Survivor);
+	Interaction.Start(Survivor);
+}
+
+void ADbdPlaytestPlayerController::OnUnPossess()
+{
+	Interaction.Stop();
+	Super::OnUnPossess();
+}
+
+void ADbdPlaytestPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	Interaction.Stop();
+	Super::EndPlay(EndPlayReason);
 }
 
 void ADbdPlaytestPlayerController::UpdateRotation(float DeltaTime)
@@ -90,8 +103,21 @@ void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 		return;
 	}
 
-	ApplyInput(Survivor);
+	if (!Interaction.IsActive())
+	{
+		ApplyInput(Survivor);
+	}
 	ApplyCosmeticKeys(Survivor);
+
+	FDbdPlaytestInteraction::FInput InteractionInput;
+	InteractionInput.bPressed = WasInputKeyJustPressed(EKeys::SpaceBar);
+	InteractionInput.bSprinting = IsSprintKeyDown();
+	Interaction.Tick(InteractionInput);
+	if (Interaction.IsActive())
+	{
+		// An interaction makes a crouched survivor stand up; afterwards only a held key crouches it again.
+		bCrouchToggled = false;
+	}
 
 	Animation.Tick(Survivor);
 	Cosmetics.Tick(Survivor);
@@ -102,11 +128,17 @@ void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 		NextDiagnosticsTime = World->GetTimeSeconds() + 1.0;
 		Animation.LogDiagnostics(Survivor);
 		Cosmetics.LogDiagnostics(Survivor);
+		Interaction.LogDiagnostics();
 		const ULocalPlayer* LocalPlayer = GetLocalPlayer();
 		const FViewport* Viewport = LocalPlayer && LocalPlayer->ViewportClient ? LocalPlayer->ViewportClient->Viewport : nullptr;
 		UE_LOG(LogDbdPlaytest, Verbose, TEXT("Playtest: mouse capture=%d focus=%d controlRotation=%s"),
 			Viewport && Viewport->HasMouseCapture(), Viewport && Viewport->HasFocus(), *GetControlRotation().ToCompactString());
 	}
+}
+
+bool ADbdPlaytestPlayerController::IsSprintKeyDown() const
+{
+	return IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
 }
 
 void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
@@ -124,7 +156,7 @@ void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
 	}
 
 	// The crouched speed is a value of its own (MaxWalkSpeedCrouched), so sprint has no effect while crouched.
-	Survivor->GetCharacterMovement()->MaxWalkSpeed = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift) ? SprintMoveSpeed : WalkMoveSpeed;
+	Survivor->GetCharacterMovement()->MaxWalkSpeed = IsSprintKeyDown() ? SprintMoveSpeed : WalkMoveSpeed;
 
 	const bool bCrouchHeld = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	if (WasInputKeyJustPressed(EKeys::C))
@@ -185,4 +217,9 @@ bool ADbdPlaytestPlayerController::PlaytestItem(FName ItemId)
 void ADbdPlaytestPlayerController::PlaytestCosmetics()
 {
 	Cosmetics.LogList();
+}
+
+bool ADbdPlaytestPlayerController::PlaytestInteract()
+{
+	return Interaction.Interact();
 }
