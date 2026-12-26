@@ -303,8 +303,8 @@ namespace
 		return Boxes;
 	}
 
-	// Spawner variables per side from the assignments of the Borders array in a construction script.
-	void ReadBorderScript(const TArray<FScriptExpression>& Script, TMap<FString, EDirection>& Borders)
+	// Sides per spawner variable from the assignments of the Borders array in a construction script.
+	void ReadBorderScript(const TArray<FScriptExpression>& Script, TMap<FString, TArray<EDirection>>& Borders)
 	{
 		struct FAssignment
 		{
@@ -368,16 +368,16 @@ namespace
 					}
 					for (const FString& Spawner : Assignment->Elements)
 					{
-						Borders.Add(Spawner, static_cast<EDirection>(Assignment->Direction));
+						Borders.FindOrAdd(Spawner).Add(static_cast<EDirection>(Assignment->Direction));
 					}
 				}
 			}
 		}
 	}
 
-	TMap<FString, EDirection> ReadBorders(const TArray<UBlueprintGeneratedClass*>& Chain)
+	TMap<FString, TArray<EDirection>> ReadBorders(const TArray<UBlueprintGeneratedClass*>& Chain)
 	{
-		TMap<FString, EDirection> Borders;
+		TMap<FString, TArray<EDirection>> Borders;
 		const FArrayProperty* Property = CastField<FArrayProperty>(Chain.Last()->FindPropertyByName(TEXT("Borders")));
 		const UClass* BorderTile = Property ? Property->GetOwnerClass() : nullptr;
 		if (!BorderTile || BorderTile->GetName() != TEXT("BorderTile"))

@@ -933,7 +933,31 @@ namespace
 			return true;
 		}
 
-		// A side of a border tile is active when the neighbour cell on that side is a Blocker.
+		// The neighbour cell on a side of a tile, turned with the tile, is a Blocker.
+		bool HasBlockerAt(const FTileInstance& Tile, EDirection Side) const
+		{
+			int32 OffsetX = 0, OffsetY = 0;
+			switch (Side)
+			{
+			case EDirection::Up: OffsetY = -1; break;
+			case EDirection::Down: OffsetY = 1; break;
+			case EDirection::Left: OffsetX = -1; break;
+			case EDirection::Right: OffsetX = 1; break;
+			case EDirection::UpLeft: OffsetX = -1; OffsetY = -1; break;
+			case EDirection::UpRight: OffsetX = 1; OffsetY = -1; break;
+			case EDirection::DownLeft: OffsetX = -1; OffsetY = 1; break;
+			case EDirection::DownRight: OffsetX = 1; OffsetY = 1; break;
+			}
+			if (Tile.Flags & FlagDiagonal) Swap(OffsetX, OffsetY);
+			if (Tile.Flags & FlagHorizontal) OffsetX = -OffsetX;
+			if (Tile.Flags & FlagVertical) OffsetY = -OffsetY;
+			const int32 X = Tile.X + OffsetX;
+			const int32 Y = Tile.Y + OffsetY;
+			return X >= 0 && X < Input.MapWidth && Y >= 0 && Y < Input.MapHeight && Input.Cells[Y * Input.MapWidth + X].Type == Input.BlockerType;
+		}
+
+		// A Blocker on any side a spawner is listed under activates it; no side deactivates it, so without one it keeps its default.
+		// CUE4Parse looks at the last side only, which also deactivates.
 		void ActivateBorders()
 		{
 			int32 Sides = 0, Active = 0;
@@ -945,27 +969,25 @@ namespace
 				{
 					continue;
 				}
-				for (const TPair<FString, EDirection>& Border : Class->Borders)
+				for (const TPair<FString, TArray<EDirection>>& Border : Class->Borders)
 				{
-					int32 OffsetX = 0, OffsetY = 0;
-					switch (Border.Value)
+					bool bActive = false;
+					if (Input.bCue4ParseRules)
 					{
-					case EDirection::Up: OffsetY = -1; break;
-					case EDirection::Down: OffsetY = 1; break;
-					case EDirection::Left: OffsetX = -1; break;
-					case EDirection::Right: OffsetX = 1; break;
-					case EDirection::UpLeft: OffsetX = -1; OffsetY = -1; break;
-					case EDirection::UpRight: OffsetX = 1; OffsetY = -1; break;
-					case EDirection::DownLeft: OffsetX = -1; OffsetY = 1; break;
-					case EDirection::DownRight: OffsetX = 1; OffsetY = 1; break;
+						bActive = HasBlockerAt(Tile, Border.Value.Last());
+						Layout.Hosts[Index].Activation.Add(Border.Key, bActive);
 					}
-					if (Tile.Flags & FlagDiagonal) Swap(OffsetX, OffsetY);
-					if (Tile.Flags & FlagHorizontal) OffsetX = -OffsetX;
-					if (Tile.Flags & FlagVertical) OffsetY = -OffsetY;
-					const int32 X = Tile.X + OffsetX;
-					const int32 Y = Tile.Y + OffsetY;
-					const bool bActive = X >= 0 && X < Input.MapWidth && Y >= 0 && Y < Input.MapHeight && Input.Cells[Y * Input.MapWidth + X].Type == Input.BlockerType;
-					Layout.Hosts[Index].Activation.Add(Border.Key, bActive);
+					else
+					{
+						for (const EDirection Side : Border.Value)
+						{
+							bActive |= HasBlockerAt(Tile, Side);
+						}
+						if (bActive)
+						{
+							Layout.Hosts[Index].Activation.Add(Border.Key, true);
+						}
+					}
 					++Sides;
 					Active += bActive ? 1 : 0;
 				}
