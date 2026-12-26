@@ -5,6 +5,7 @@
 
 #include "ProceduralClassReader.h"
 
+#include "BlueprintScriptReader.h"
 #include "Chaos/TriangleMeshImplicitObject.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -24,130 +25,12 @@
 #include "GameFramework/Actor.h"
 #include "MapGenerator.h"
 #include "PhysicsEngine/BodySetup.h"
-#include "UObject/Script.h"
 
 using namespace ProceduralLayout;
 
 namespace
 {
 	const TCHAR* const ConstructionScriptName = TEXT("UserConstructionScript");
-
-	// Expression of a Blueprint script with the operands the readers use.
-	struct FScriptExpression
-	{
-		EExprToken Token = EX_Nothing;
-		int32 Offset = 0;
-		uint64 Number = 0;             // last plain operand: a constant or a code offset
-		const void* Pointer = nullptr; // last pointer operand: a property or a function, by token
-		FName Name;                    // name constant or name of a virtual function
-		TArray<FScriptExpression> Children;
-
-		FString GetVariable() const
-		{
-			const bool bVariable = Token == EX_LocalVariable || Token == EX_InstanceVariable || Token == EX_LocalOutVariable || Token == EX_DefaultVariable;
-			return bVariable ? GetPropertyName() : FString();
-		}
-		FString GetPropertyName() const { return Pointer ? static_cast<const FProperty*>(Pointer)->GetName() : FString(); }
-		const UFunction* GetFunction() const { return static_cast<const UFunction*>(Pointer); }
-		bool IsCall(const TCHAR* FunctionName) const
-		{
-			return (Token == EX_CallMath || Token == EX_FinalFunction || Token == EX_LocalFinalFunction) && Pointer && GetFunction()->GetName() == FunctionName;
-		}
-		bool IsLocal() const { return Token == EX_LocalVariable; }
-		bool IsInstance() const { return Token == EX_InstanceVariable; }
-	};
-
-	// Parses the bytecode of a function in memory into expressions.
-	class FScriptParser
-	{
-	public:
-		static TArray<FScriptExpression> Parse(const UStruct* Function)
-		{
-			TArray<FScriptExpression> Result;
-			if (!Function || Function->Script.IsEmpty())
-			{
-				return Result;
-			}
-			FScriptParser Parser(Function->Script);
-			FScriptExpression Root;
-			Parser.Current = &Root;
-			FArchive Unused;
-			int32 Code = 0;
-			while (Code < Parser.Script.Num() && Parser.SerializeExpr(Code, Unused) != EX_EndOfScript)
-			{
-			}
-			return MoveTemp(Root.Children);
-		}
-
-	private:
-		explicit FScriptParser(const TArray<uint8>& InScript)
-			: Script(InScript)
-		{
-		}
-
-		static FLinkerLoad* GetLinker() { return nullptr; }
-
-		EExprToken SerializeExpr(int32& iCode, FArchive& Ar)
-		{
-			FScriptExpression Node;
-			Node.Offset = iCode;
-			FScriptExpression* const Parent = Current;
-			Current = &Node;
-			const EExprToken Token = ReadOperands(iCode, Ar);
-			Node.Token = Token;
-			Current = Parent;
-			Parent->Children.Add(MoveTemp(Node));
-			return Token;
-		}
-
-		template <typename T>
-		void ReadNumber(int32& iCode)
-		{
-			if constexpr (sizeof(T) <= sizeof(uint64))
-			{
-				Current->Number = 0;
-				FMemory::Memcpy(&Current->Number, &Script[iCode], sizeof(T));
-			}
-			iCode += sizeof(T);
-		}
-
-		void ReadPointer(int32& iCode)
-		{
-			ScriptPointerType Value = 0;
-			FMemory::Memcpy(&Value, &Script[iCode], sizeof(ScriptPointerType));
-			Current->Pointer = reinterpret_cast<const void*>(Value);
-			iCode += sizeof(ScriptPointerType);
-		}
-
-		void ReadName(int32& iCode)
-		{
-			FScriptName Value;
-			FMemory::Memcpy(&Value, &Script[iCode], sizeof(FScriptName));
-			Current->Name = ScriptNameToName(Value);
-			iCode += sizeof(FScriptName);
-		}
-
-		// The engine's expression layout with operands recorded on the current node.
-		EExprToken ReadOperands(int32& iCode, FArchive& Ar)
-		{
-#define XFER(T) { ReadNumber<T>(iCode); }
-#define XFERPTR(T) { ReadPointer(iCode); }
-#define XFERTOBJPTR() { ReadPointer(iCode); }
-#define XFERNAME() { ReadName(iCode); }
-#define SERIALIZEEXPR_INC
-#define SERIALIZEEXPR_AUTO_UNDEF_XFER_MACROS
-#include "UObject/ScriptSerialization.h"
-#undef SERIALIZEEXPR_INC
-#undef SERIALIZEEXPR_AUTO_UNDEF_XFER_MACROS
-#undef XFERTOBJPTR
-#undef XFER_OBJECT_POINTER
-#undef XFER_TOBJECT_PTR
-			return Expr;
-		}
-
-		TArray<uint8> Script; // the engine's expression layout needs a mutable array of this name
-		FScriptExpression* Current = nullptr;
-	};
 
 	// Blueprint classes of a class, base class first.
 	TArray<UBlueprintGeneratedClass*> GetBlueprintChain(UBlueprintGeneratedClass* Class)
