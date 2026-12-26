@@ -10,7 +10,7 @@ struct FHiddenComponentCounts
 	int32 Platform = 0;
 };
 
-// Hides the components of the actor that the game does not show on PC but the editor does.
+// Hides the components of the actor that the game does not show on PC but the editor does, and removes the collision of the meshes among them.
 void HideComponentsNotShown(AActor* Actor, FHiddenComponentCounts& Counts);
 
 // Placed in every generated map. Play creates the child actors of a level anew, without the values changed on them in the map,

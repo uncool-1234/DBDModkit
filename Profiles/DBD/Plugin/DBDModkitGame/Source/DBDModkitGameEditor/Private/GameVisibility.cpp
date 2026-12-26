@@ -1,7 +1,10 @@
 #include "GameVisibility.h"
 
+#include "Components/MeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "EngineUtils.h"
 #include "MapGenerator.h"
 #include "SuzieShadowValues.h"
@@ -18,7 +21,7 @@ namespace
 		return ShadowValues && ShadowValues->Find(Component, TEXT("DetailModeBitMask"), Mask) && (Mask & PcDetailModeBitMask) == 0;
 	}
 
-	// Leaves the collision, the child actor and the attached components alone: the mask acts on the rendering of the component itself.
+	// Leaves the child actor and the attached components alone: the mask acts on the component itself.
 	// Blueprints of the game (flickering lights) can switch bVisible during Play; the hidden-in-game flag holds against that.
 	void HideComponent(USceneComponent* Component)
 	{
@@ -28,6 +31,15 @@ namespace
 		{
 			Primitive->SetCastHiddenShadow(false);
 			Primitive->SetAffectIndirectLightingWhileHidden(false);
+		}
+		// The game's code keeps the collision of such a mesh, which leaves an obstacle nobody can see. Shapes keep theirs: they are never rendered.
+		if (UMeshComponent* Mesh = Cast<UMeshComponent>(Component))
+		{
+			if (UStaticMeshComponent* StaticMesh = Cast<UStaticMeshComponent>(Mesh))
+			{
+				StaticMesh->bUseDefaultCollision = false;
+			}
+			Mesh->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
 		}
 	}
 }
