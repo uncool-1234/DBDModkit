@@ -4,6 +4,10 @@
     "abstract_if_derived_from": [
       "/Script/Engine.Subsystem",
       "/Script/DeveloperSettings.DeveloperSettings"
+    ],
+    "game_defaults": [
+      { "class": "/Script/Engine.LightComponentBase", "property": "VolumetricScatteringIntensity" },
+      { "class": "/Script/Engine.StaticMeshComponent", "property": "bUseDefaultCollision" }
     ]
   },
   "structs": {
@@ -11,5 +15,8 @@
       "base": "/Script/Engine.TableRowBase",
       "mode": "keep_super_guarded"
     }
-  }
+  },
+  "shadow_values": [
+    { "class": "/Script/Engine.SceneComponent", "property": "DetailModeBitMask" }
+  ]
 }

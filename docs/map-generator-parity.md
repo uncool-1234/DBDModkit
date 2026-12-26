@@ -63,7 +63,7 @@ A rule that was fitted to a match says little about other maps. For a new dump, 
 | `Hos_Treatment`, pieces and content | 218 of 231 predicted actors, 75 door actors not predicted |
 | `Hos_Treatment`, edge objects | 6 of 67 |
 
-The present rules for content, quadrant yaw and edge objects were completed with the dumps, so they have no blind result yet. For edge objects the matches cannot tell apart complex and simple collision, whether child actors of the own tile block, and whether the response to pawns counts; these parts are read from the code only.
+The present rules for content, quadrant yaw and edge objects were completed with the dumps, so they have no blind result yet. For edge objects the matches cannot tell apart complex and simple collision, whether child actors of the own tile block (those of an actor that the tile's spawners placed do not: two hay stacks of `Frm_Silo` touch the corn of a corn row of their own tile), and whether the response to pawns counts; these parts are read from the code only.
 
 ### Offline checks
 
@@ -79,7 +79,7 @@ They do not cover the reading of loaded Blueprints or the spawning.
 The exported class data has traps of its own:
 
 - Class names are not unique across themes (`BP_TL_St_MainBuilding` exists for three). Data looked up by the short name mixes them, so an offline `Qtm_Level_01` lacks three edge objects that parts of other themes' main buildings block.
-- The saved collision responses of a component count only with the profile `Custom`; otherwise the engine takes those of the profile. A component without a saved profile name has the one of its component class (`BlockAllDynamic` for static meshes).
+- The saved collision responses of a component count only with the profile `Custom`; otherwise the engine takes those of the profile. A static mesh component without a saved `bUseDefaultCollision` has the profile of its mesh, even when a profile name is saved; only with a saved `false` does its own count.
 - The hook, pallet and crow counts of a map can come from its row in the map table. Without the row, an offline `Qat_Lab` has 19 crows instead of 25.
 
 ### Checks in the editor

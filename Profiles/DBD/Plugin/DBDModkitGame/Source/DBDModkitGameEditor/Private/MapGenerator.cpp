@@ -1,5 +1,6 @@
 #include "MapGenerator.h"
 #include "GameDataReflection.h"
+#include "GameVisibility.h"
 #include "ProceduralClassReader.h"
 #include "ProceduralElementLayout.h"
 #include "ProceduralTileLayout.h"
@@ -1232,23 +1233,17 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 	const FString LightingSummary = LightingParts.IsEmpty() ? FString(TEXT("none")) : FString::Join(LightingParts, TEXT("+"));
 
-	// Components that skip the main pass but still write depth hide the surface they overlap; the game does not show them.
-	int32 DepthOnlyHidden = 0;
+	FHiddenComponentCounts Hidden;
 	for (AActor* Actor : World->PersistentLevel->Actors)
 	{
-		if (!Actor)
+		if (Actor)
 		{
-			continue;
+			HideComponentsNotShown(Actor, Hidden);
 		}
-		TInlineComponentArray<UPrimitiveComponent*> Primitives(Actor);
-		for (UPrimitiveComponent* Primitive : Primitives)
-		{
-			if (!Primitive->bRenderInMainPass && Primitive->bRenderInDepthPass)
-			{
-				Primitive->SetRenderInDepthPass(false);
-				++DepthOnlyHidden;
-			}
-		}
+	}
+	if (AActor* Visibility = World->SpawnActor<ADbdGameVisibility>())
+	{
+		Visibility->SetActorLabel(TEXT("GameVisibility"));
 	}
 
 	int32 SurvivorStarts = 0;
@@ -1269,9 +1264,9 @@ bool GenerateMap(const FMapGeneratorSettings& Settings, FString& OutError)
 	}
 
 	UE_LOG(LogDbdMapGenerator, Log,
-		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d placeHolders=%d escapes=%d basement=%d unmappedFlip=%d elements=%d elementsFailed=%d exitGates=%d movedComponents=%d missingClasses=%d depthOnlyHidden=%d playtest=%d survivorStarts=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
+		TEXT("Map Generator: %s seed=%d theme=%s cells=%d placed=%d covered=%d unresolved=%d placeHolders=%d escapes=%d basement=%d unmappedFlip=%d elements=%d elementsFailed=%d exitGates=%d movedComponents=%d missingClasses=%d depthOnlyHidden=%d platformHidden=%d playtest=%d survivorStarts=%d lighting=%s backdrop=%s hash=%08x saved=%s"),
 		*TileMapName, Settings.Seed, *Theme.Name, CellCount, Placements.Num(), Layout.CoveredCount, Layout.UnresolvedCells.Num(), Layout.PlaceHolderCount,
-		EscapeCount, Layout.bBasement ? 1 : 0, UnmappedFlipCount, ElementStats.Spawned, ElementStats.Failed, ElementStats.ExitGates, ElementStats.MovedComponents, ElementStats.MissingClasses, DepthOnlyHidden, Settings.bPlaytest ? 1 : 0, SurvivorStarts, *LightingSummary,
+		EscapeCount, Layout.bBasement ? 1 : 0, UnmappedFlipCount, ElementStats.Spawned, ElementStats.Failed, ElementStats.ExitGates, ElementStats.MovedComponents, ElementStats.MissingClasses, Hidden.DepthOnly, Hidden.Platform, Settings.bPlaytest ? 1 : 0, SurvivorStarts, *LightingSummary,
 		bBackdropOk ? TEXT("ok") : TEXT("failed"), Hash, *Settings.OutputPackage);
 
 	return true;

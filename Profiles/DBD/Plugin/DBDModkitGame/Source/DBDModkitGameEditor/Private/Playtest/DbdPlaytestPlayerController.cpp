@@ -157,6 +157,7 @@ void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
 
 	// The crouched speed is a value of its own (MaxWalkSpeedCrouched), so sprint has no effect while crouched.
 	Survivor->GetCharacterMovement()->MaxWalkSpeed = IsSprintKeyDown() ? SprintMoveSpeed : WalkMoveSpeed;
+	Animation.LimitMoveSpeed(Survivor);
 
 	const bool bCrouchHeld = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	if (WasInputKeyJustPressed(EKeys::C))

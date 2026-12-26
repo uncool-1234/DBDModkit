@@ -5,7 +5,7 @@ Present state of gaps; nothing here is a plan.
 ## Generated types
 
 - Game functions of generated classes are script stubs (empty bodies) unless the `DBDModkitGame` plugin registers a native implementation for them. Calls to the 25 stub functions do nothing.
-- Jmap property values that name an object which does not exist at generation time keep the constructor's value (startup log: `unresolvedObjects`; a reference into a class default object is counted as `cdoInternal`). Stock engine classes' default objects are not changed.
+- Jmap property values that name an object which does not exist at generation time keep the constructor's value (startup log: `unresolvedObjects`; a reference into a class default object is counted as `cdoInternal`). Of stock engine classes only the properties listed in the profile take the game's defaults ([native-type-generation.md](native-type-generation.md#game-defaults-of-stock-classes)); an omitted value of any other property whose default differs loads with the editor's default.
 - Jmap values of members the editor does not have (for example stock members deprecated in 5.7.4) are not applied.
 - Values of instanced properties are applied only when every object reference in them lies inside the class default object. A value with a reference to another object, or to the default object itself, is not applied, and the property keeps the constructor's value.
 - When a Blueprint replaces the class of a native component with a derived class, a value that the native class sets to the default of the original component class cannot be told from an unset one; the component keeps the default of the derived class.
@@ -89,13 +89,17 @@ Present state of gaps; nothing here is a plan.
 - Exit gates are content of escape tiles, so a map whose tile layout places none has none.
 - Quadrant pieces appear only where the paths of the tilemap enclose a shape and the tile at its corner has a quadrant spawner with a category. Indoor maps such as `Hos_Treatment` have them; on the outdoor maps the only shapes are corners of the fence, whose tiles have no such spawner.
 - Survivor, killer and item spawn points and event content are not placed. Cage spawners that are active by default spawn the cage of the Calamari game mode.
+- Right after generation, some static mesh components with `bUseDefaultCollision` (mostly the first component of a mesh) still have the collision of their template. They take that of the mesh when the map is played or loaded.
 - The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor. The survivor play test ([survivor-playtest.md](survivor-playtest.md)) runs its own movement and animation code.
+- Components that the game does not show on PC (`platformHidden`) are only made invisible. That the game keeps their collision and creates the child actors of such components is read from its code, which tests the detail mode mask only where it creates render state; that the child actors exist is also seen in a match (26 on `Hos_Treatment`). An invisible component with collision can therefore stand in the way. No component whose collision counts for edge objects has such a mask on the three compared maps, so the matches do not test this.
+- Whether the actors of such child actor components are visible in the game is not known; the generator shows them.
 - The `Paradise` sublevel is added unchanged below the map plane; it is the post-game scene and is not a surround.
 
 ## Survivor play test
 
 - One survivor (Dwight). The only interaction is vaulting windows; pallets stay up. No injured, crawling, carried or dead states, no look-at of the head.
-- Movement and camera are not the game's: speeds are constants, and the camera is the survivor Blueprint's spring arm on the control rotation.
+- A fall that starts while the survivor stands up from an earlier one shows the fall clips only after that clip: the graph has no transition from `LandHardOut` into a fall.
+- Movement and camera are not the game's: speeds are constants apart from the stagger after a fall, and the camera is the survivor Blueprint's spring arm on the control rotation.
 - Crouching does not lower the survivor's collision: the half height of the crouched capsule in the game's data is the standing one (80 cm).
 - Of a vault only the data is the game's (times, distances, montages, limits). Which vault a movement gives is decided by the play test's own reading of that data, and the camera does not turn with it.
 - A window whose floor on one side is more than 60 cm below its definition, such as the low side of `WindowStandard_Jump_Steep`, can only be vaulted from the other side.
