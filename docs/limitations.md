@@ -95,7 +95,8 @@ Present state of gaps; nothing here is a plan.
 ## Survivor play test
 
 - One survivor (Dwight). No interactions, injured, crawling, carried or dead states, no look-at of the head.
-- Movement and camera are not the game's: speeds are constants, and the camera is the survivor Blueprint's spring arm on the control rotation.
+- A fall that starts while the survivor stands up from an earlier one shows the fall clips only after that clip: the graph has no transition from `LandHardOut` into a fall.
+- Movement and camera are not the game's: speeds are constants apart from the stagger after a fall, and the camera is the survivor Blueprint's spring arm on the control rotation.
 - `bHardLinkChain`, a property of the game's `AnimNode_AnimDynamics`, has no effect; chains of accessories that use it can move differently than in the game.
 - The crowns of the heads `DF_Head01_4A` and `DF_Head01_5A` float tilted behind the head, and the tip of the hat of `DF_outfit_013` hangs back; neither is compared with the game.
 - Foot sliding is measured for walking only.
