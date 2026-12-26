@@ -262,13 +262,22 @@ namespace
 		return Path.IsNull() ? FString() : Path.ToString();
 	}
 
+	// The collision settings a mesh component has once it is registered: those of its mesh with bUseDefaultCollision. A template of a loaded class
+	// holds them in its own body only when the mesh was loaded before the template.
+	const FBodyInstance& GetCollisionSettings(const UStaticMeshComponent* Component)
+	{
+		const UStaticMesh* Mesh = Component->GetStaticMesh();
+		const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
+		return Body && Component->bUseDefaultCollision && const_cast<UStaticMeshComponent*>(Component)->SupportsDefaultCollision() ? Body->DefaultInstance : Component->BodyInstance;
+	}
+
 	// Simple collision of a colliding mesh component as boxes relative to the component.
 	TArray<FBox> ReadCollisionBoxes(const UStaticMeshComponent* Component)
 	{
 		TArray<FBox> Boxes;
 		const UStaticMesh* Mesh = Component->GetStaticMesh();
 		const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
-		if (!Body || Component->BodyInstance.GetCollisionProfileName() == FName(TEXT("NoCollision")) || Component->BodyInstance.GetCollisionEnabled(false) == ECollisionEnabled::NoCollision)
+		if (!Body || GetCollisionSettings(Component).GetCollisionProfileName() == FName(TEXT("NoCollision")) || GetCollisionSettings(Component).GetCollisionEnabled(false) == ECollisionEnabled::NoCollision)
 		{
 			return Boxes;
 		}
@@ -391,7 +400,7 @@ namespace
 	{
 		TArray<FBox> Boxes;
 		const UBodySetup* Body = Component->GetStaticMesh() ? Component->GetStaticMesh()->GetBodySetup() : nullptr;
-		if (!Body || Body->AggGeom.GetElementCount() == 0 || Component->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block)
+		if (!Body || Body->AggGeom.GetElementCount() == 0 || GetCollisionSettings(Component).GetResponseToChannel(ECC_Pawn) != ECR_Block)
 		{
 			return Boxes;
 		}
@@ -942,10 +951,10 @@ const FClassTemplate* FProceduralClassReader::Find(const FString& ClassPath)
 				{
 					Entry.PreviewBounds = ReadPreviewBounds(Mesh);
 				}
-				if (Mesh->GetStaticMesh() && IsQueryEnabled(Mesh->BodyInstance.GetCollisionEnabled(false)))
+				if (Mesh->GetStaticMesh() && IsQueryEnabled(GetCollisionSettings(Mesh).GetCollisionEnabled(false)))
 				{
 					Entry.CollisionMesh = Mesh->GetStaticMesh()->GetPathName();
-					Entry.bStopsPawns = StopsPawns(Mesh->GetCollisionResponseToChannel(ECC_Pawn), Mesh->GetCollisionObjectType());
+					Entry.bStopsPawns = StopsPawns(GetCollisionSettings(Mesh).GetResponseToChannel(ECC_Pawn), GetCollisionSettings(Mesh).GetObjectType());
 					if (const UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(Mesh))
 					{
 						for (const FInstancedStaticMeshInstanceData& Instance : Instanced->PerInstanceSMData)

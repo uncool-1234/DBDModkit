@@ -2574,8 +2574,8 @@ namespace
 			}
 		}
 
-		// The collision of an actor and its child actors that can block an edge object. The game gives child actors no owner: they take the tags of what they hang on, and
-		// those of a tile block the objects of the same tile, which the tile itself does not.
+		// The collision of an actor and its child actors that can block an edge object. Child actors take the tags of what they hang on. Those of a tile block the objects
+		// of the same tile, which the tile itself does not; those of an actor that a tile's spawner placed do not, like that actor.
 		void AddObstacles(const FString& ClassPath, const FTransform& Transform, int32 Host, int32 Owner, const TArray<FString>& ParentTags, const FHostState* State, int32 Depth, TArray<FEdgeObstacle>& OutObstacles)
 		{
 			const FClassTemplate* Class = Classes.Find(ClassPath);
@@ -2597,7 +2597,7 @@ namespace
 				if (bChild)
 				{
 					const FString* Variation = State && Component.Kind == EComponentKind::VariationSpawner ? State->Variations.Find(Component.Variable) : nullptr;
-					AddObstacles(Variation ? *Variation : Component.ChildClass, ComponentTransform, INDEX_NONE, INDEX_NONE, Tags, nullptr, Depth + 1, OutObstacles);
+					AddObstacles(Variation ? *Variation : Component.ChildClass, ComponentTransform, INDEX_NONE, Owner, Tags, nullptr, Depth + 1, OutObstacles);
 				}
 				const bool bBorder = HasName(Tags, BorderObjectTag);
 				if (!(bBorder || (Component.bStopsPawns && HasName(Tags, TEXT("SpawnCheckCollision")))) || HasName(Tags, TEXT("IgnoreMapCollision")))
