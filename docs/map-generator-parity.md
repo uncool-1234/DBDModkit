@@ -24,14 +24,14 @@ Ten more tilemaps are generated in the editor with seed 12345 and five players: 
 
 In the order of expected use.
 
-1. **Passes that follow CUE4Parse.** Border sides, tile variations and the walls of the generator rules are not checked against the game's code. CUE4Parse `158f7469` (2026-12-23) has the same DBD layout code as the version these passes come from.
+1. **Passes that follow CUE4Parse.** Tile variations and the walls of the generator rules are not checked against the game's code. CUE4Parse `158f7469` (2026-12-23) has the same DBD layout code as the version these passes come from.
 2. **Event tilemaps.** `Frm_Cornfield_Cake` gets no exits and no basement because its cells have no numbers; `Jnk_Scrapyard_Cake` gets no basement and, with some seeds, place holders. The game's rule for them is not known.
 3. **Offerings, perks and killer items** that add or move chests, hooks, hatches or the basement. Needs the game's code and one match per offering.
 4. **Theme spawners** are visited in the game's object table order, which is not known. Needs a dump of a map that has them.
 5. **Generator class.** The rule (`ObjectSpawnModifier` of the spawn point) comes from the matches, 17 of 17; the place in the game's code is not found.
-6. **Coverage.** Rules no compared match exercises (the fallback, adding pallets or hooks below the minimum, chest weights below 1) are read from the code only.
+6. **Coverage.** Rules no compared match exercises (the fallback, adding pallets or hooks below the minimum, chest weights below 1, border spawners listed under several sides, on by default or on a turned tile) are read from the code only.
 
-Dumps that would help most: an outdoor map with four survivors that has not been compared (edge objects and a blind test), a second indoor map such as `Qat_Lab` or `Fin_Hideout`, a map of `Eng_Street`, a match as host, and a match with a known offering.
+Dumps that would help most: an outdoor map with four survivors that has not been compared (edge objects and a blind test), a second indoor map such as `Qat_Lab` or `Fin_Hideout`, a map of `Eng_Street`, a second match on `Frm_Silo` or another map with corn, and a match with a known offering. A dump always comes from a client: matches run on dedicated servers.
 
 ## Test method
 
@@ -63,7 +63,7 @@ A rule that was fitted to a match says little about other maps. For a new dump, 
 | `Hos_Treatment`, pieces and content | 218 of 231 predicted actors, 75 door actors not predicted |
 | `Hos_Treatment`, edge objects | 6 of 67 |
 
-The present rules for content, quadrant yaw and edge objects were completed with the dumps, so they have no blind result yet. For edge objects the matches cannot tell apart complex and simple collision, whether child actors of the own tile block, and whether the response to pawns counts; these parts are read from the code only.
+The present rules for content, quadrant yaw and edge objects were completed with the dumps, so they have no blind result yet. For edge objects the matches cannot tell apart complex and simple collision, whether child actors of the own tile block, and whether the response to pawns counts; these parts are read from the code only. That child actors of an actor placed by the tile's spawners do not block is inferred from two hay stacks of `Frm_Silo`, which touch the corn of a corn row of their own tile, and differs from the client code, by which they would block. Other rules fit the three matches as well. The server places the objects and its collision cannot be read from a client dump, so only the placements of more matches on corn maps can narrow it down.
 
 ### Offline checks
 
@@ -79,7 +79,7 @@ They do not cover the reading of loaded Blueprints or the spawning.
 The exported class data has traps of its own:
 
 - Class names are not unique across themes (`BP_TL_St_MainBuilding` exists for three). Data looked up by the short name mixes them, so an offline `Qtm_Level_01` lacks three edge objects that parts of other themes' main buildings block.
-- The saved collision responses of a component count only with the profile `Custom`; otherwise the engine takes those of the profile. A component without a saved profile name has the one of its component class (`BlockAllDynamic` for static meshes).
+- The saved collision responses of a component count only with the profile `Custom`; otherwise the engine takes those of the profile. A static mesh component without a saved `bUseDefaultCollision` has the profile of its mesh, even when a profile name is saved; only with a saved `false` does its own count.
 - The hook, pallet and crow counts of a map can come from its row in the map table. Without the row, an offline `Qat_Lab` has 19 crows instead of 25.
 
 ### Checks in the editor

@@ -933,7 +933,34 @@ namespace
 			return true;
 		}
 
-		// A side of a border tile is active when the neighbour cell on that side is a Blocker.
+		// The neighbour cell on a side of a tile is a Blocker. The game takes the side as a direction of the map, whatever the yaw of the tile; CUE4Parse turns it with the tile.
+		bool HasBlockerAt(const FTileInstance& Tile, EDirection Side) const
+		{
+			int32 OffsetX = 0, OffsetY = 0;
+			switch (Side)
+			{
+			case EDirection::Up: OffsetY = -1; break;
+			case EDirection::Down: OffsetY = 1; break;
+			case EDirection::Left: OffsetX = -1; break;
+			case EDirection::Right: OffsetX = 1; break;
+			case EDirection::UpLeft: OffsetX = -1; OffsetY = -1; break;
+			case EDirection::UpRight: OffsetX = 1; OffsetY = -1; break;
+			case EDirection::DownLeft: OffsetX = -1; OffsetY = 1; break;
+			case EDirection::DownRight: OffsetX = 1; OffsetY = 1; break;
+			}
+			if (Input.bCue4ParseRules)
+			{
+				if (Tile.Flags & FlagDiagonal) Swap(OffsetX, OffsetY);
+				if (Tile.Flags & FlagHorizontal) OffsetX = -OffsetX;
+				if (Tile.Flags & FlagVertical) OffsetY = -OffsetY;
+			}
+			const int32 X = Tile.X + OffsetX;
+			const int32 Y = Tile.Y + OffsetY;
+			return X >= 0 && X < Input.MapWidth && Y >= 0 && Y < Input.MapHeight && Input.Cells[Y * Input.MapWidth + X].Type == Input.BlockerType;
+		}
+
+		// A Blocker on any side a spawner is listed under activates it; no side deactivates it, so without one it keeps its default.
+		// CUE4Parse looks at the last side only, which also deactivates.
 		void ActivateBorders()
 		{
 			int32 Sides = 0, Active = 0;
@@ -945,27 +972,25 @@ namespace
 				{
 					continue;
 				}
-				for (const TPair<FString, EDirection>& Border : Class->Borders)
+				for (const TPair<FString, TArray<EDirection>>& Border : Class->Borders)
 				{
-					int32 OffsetX = 0, OffsetY = 0;
-					switch (Border.Value)
+					bool bActive = false;
+					if (Input.bCue4ParseRules)
 					{
-					case EDirection::Up: OffsetY = -1; break;
-					case EDirection::Down: OffsetY = 1; break;
-					case EDirection::Left: OffsetX = -1; break;
-					case EDirection::Right: OffsetX = 1; break;
-					case EDirection::UpLeft: OffsetX = -1; OffsetY = -1; break;
-					case EDirection::UpRight: OffsetX = 1; OffsetY = -1; break;
-					case EDirection::DownLeft: OffsetX = -1; OffsetY = 1; break;
-					case EDirection::DownRight: OffsetX = 1; OffsetY = 1; break;
+						bActive = HasBlockerAt(Tile, Border.Value.Last());
+						Layout.Hosts[Index].Activation.Add(Border.Key, bActive);
 					}
-					if (Tile.Flags & FlagDiagonal) Swap(OffsetX, OffsetY);
-					if (Tile.Flags & FlagHorizontal) OffsetX = -OffsetX;
-					if (Tile.Flags & FlagVertical) OffsetY = -OffsetY;
-					const int32 X = Tile.X + OffsetX;
-					const int32 Y = Tile.Y + OffsetY;
-					const bool bActive = X >= 0 && X < Input.MapWidth && Y >= 0 && Y < Input.MapHeight && Input.Cells[Y * Input.MapWidth + X].Type == Input.BlockerType;
-					Layout.Hosts[Index].Activation.Add(Border.Key, bActive);
+					else
+					{
+						for (const EDirection Side : Border.Value)
+						{
+							bActive |= HasBlockerAt(Tile, Side);
+						}
+						if (bActive)
+						{
+							Layout.Hosts[Index].Activation.Add(Border.Key, true);
+						}
+					}
 					++Sides;
 					Active += bActive ? 1 : 0;
 				}
@@ -2574,8 +2599,9 @@ namespace
 			}
 		}
 
-		// The collision of an actor and its child actors that can block an edge object. The game gives child actors no owner: they take the tags of what they hang on, and
-		// those of a tile block the objects of the same tile, which the tile itself does not.
+		// The collision of an actor and its child actors that can block an edge object. Child actors take the tags of what they hang on. Those of a tile block the objects
+		// of the same tile, which the tile itself does not; those of an actor that a tile's spawner placed do not, like that actor. The last part is inferred
+		// from the Frm_Silo match; the game's client code gives child actors no owner.
 		void AddObstacles(const FString& ClassPath, const FTransform& Transform, int32 Host, int32 Owner, const TArray<FString>& ParentTags, const FHostState* State, int32 Depth, TArray<FEdgeObstacle>& OutObstacles)
 		{
 			const FClassTemplate* Class = Classes.Find(ClassPath);
@@ -2597,7 +2623,7 @@ namespace
 				if (bChild)
 				{
 					const FString* Variation = State && Component.Kind == EComponentKind::VariationSpawner ? State->Variations.Find(Component.Variable) : nullptr;
-					AddObstacles(Variation ? *Variation : Component.ChildClass, ComponentTransform, INDEX_NONE, INDEX_NONE, Tags, nullptr, Depth + 1, OutObstacles);
+					AddObstacles(Variation ? *Variation : Component.ChildClass, ComponentTransform, INDEX_NONE, Owner, Tags, nullptr, Depth + 1, OutObstacles);
 				}
 				const bool bBorder = HasName(Tags, BorderObjectTag);
 				if (!(bBorder || (Component.bStopsPawns && HasName(Tags, TEXT("SpawnCheckCollision")))) || HasName(Tags, TEXT("IgnoreMapCollision")))

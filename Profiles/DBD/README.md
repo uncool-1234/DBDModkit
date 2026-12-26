@@ -10,7 +10,7 @@ All game specifics of Suzie live in this directory (in the DBDModkit repository;
 | `project.json` | read by the editor's setup window: `engine_id`, `data_files` (`key`, `extension`, `required`, `description` of the key file and the jmap a project folder holds), `game` (`description` = tooltip of the game folder row, `probe`) |
 | `packaging.json` | read by `Packaging\publish-engine.ps1`: release names, engine branch, template, forbidden files, smoke test log checks |
 | `schema/aliases.json` | game type path to editor type path (empty); `by_leaf_fallback` is opt-in |
-| `schema/overrides.json` | generation policy: abstract rules, flags, row structs (`structs.row_struct`: `keep_super_guarded` or `drop_super`) |
+| `schema/overrides.json` | generation policy: abstract rules, flags, row structs (`structs.row_struct`: `keep_super_guarded` or `drop_super`), properties of stock classes that take the game's default (`classes.game_defaults`) |
 | `load/skip.json` | `skip_export_classes` (exports skipped on load) and `post_serialize` (handler names provided by the extension) |
 | `load/native_ops.json` | structs whose C++ struct ops come from the extension |
 | `tags/tags.json` | `tags_ini` (project relative path of the written tag list) and `probe_tag` |

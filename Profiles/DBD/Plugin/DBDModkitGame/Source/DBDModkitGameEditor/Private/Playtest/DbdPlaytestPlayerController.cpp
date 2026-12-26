@@ -5,12 +5,16 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
 #include "Math/RotationMatrix.h"
+#include "Misc/ConfigCacheIni.h"
 #include "UnrealClient.h"
+#include "Widgets/SViewport.h"
+#include "Widgets/SWindow.h"
 
 DEFINE_LOG_CATEGORY(LogDbdPlaytest);
 
@@ -19,15 +23,66 @@ namespace
 	constexpr float MouseScale = 0.5f;
 	constexpr float WalkMoveSpeed = 226.f;
 	constexpr float SprintMoveSpeed = 400.f;
+	constexpr float MinSensitivity = 0.05f;
+	constexpr float MaxSensitivity = 20.f;
+	const TCHAR* const SettingsSection = TEXT("DbdPlaytest");
+	const TCHAR* const SensitivityKey = TEXT("MouseSensitivity");
 }
 
 void ADbdPlaytestPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// The editor viewport captures the mouse by itself only after a click into it; this input mode requests the capture and the focus at the start.
-	SetInputMode(FInputModeGameOnly());
+	GConfig->GetFloat(SettingsSection, SensitivityKey, MouseSensitivity, GEditorPerProjectIni);
+	MouseSensitivity = FMath::Clamp(MouseSensitivity, MinSensitivity, MaxSensitivity);
+
 	SetShowMouseCursor(false);
+	CaptureMouse();
+}
+
+// The editor viewport captures the mouse by itself only after a click into it. The input mode requests the focus, the lock and raw mouse movement,
+// but not the capture.
+void ADbdPlaytestPlayerController::CaptureMouse()
+{
+	SetInputMode(FInputModeGameOnly());
+	ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	const TSharedPtr<SViewport> Widget = LocalPlayer && LocalPlayer->ViewportClient ? LocalPlayer->ViewportClient->GetGameViewportWidget() : nullptr;
+	if (Widget.IsValid())
+	{
+		LocalPlayer->GetSlateOperations().CaptureMouse(Widget.ToSharedRef());
+	}
+}
+
+// Leaving the window for another one ends the capture, and in the editor coming back does not restore it. A capture the user gave up with Shift+F1
+// before leaving stays given up.
+void ADbdPlaytestPlayerController::RestoreMouseCapture()
+{
+	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	UGameViewportClient* Client = LocalPlayer ? LocalPlayer->ViewportClient : nullptr;
+	const TSharedPtr<SViewport> Widget = Client ? Client->GetGameViewportWidget() : nullptr;
+	const TSharedPtr<SWindow> Window = Client ? Client->GetWindow() : nullptr;
+	if (!Widget.IsValid() || !Window.IsValid())
+	{
+		return;
+	}
+	if (!Window->IsActive())
+	{
+		bWindowWasLeft = true;
+		return;
+	}
+	if (bWindowWasLeft && bHadMouseCapture && !Widget->HasMouseCapture())
+	{
+		// A return by a click on the title bar leaves the mouse free until it is over the game.
+		const FSlateApplication& Slate = FSlateApplication::Get();
+		if (Slate.GetPressedMouseButtons().Num() == 0 && Widget->GetCachedGeometry().IsUnderLocation(Slate.GetCursorPos()))
+		{
+			CaptureMouse();
+			bWindowWasLeft = false;
+		}
+		return;
+	}
+	bWindowWasLeft = false;
+	bHadMouseCapture = Widget->HasMouseCapture();
 }
 
 void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
@@ -58,6 +113,19 @@ void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
 
 	Cosmetics.Start(Survivor);
 	Animation.Start(Survivor);
+	Interaction.Start(Survivor);
+}
+
+void ADbdPlaytestPlayerController::OnUnPossess()
+{
+	Interaction.Stop();
+	Super::OnUnPossess();
+}
+
+void ADbdPlaytestPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	Interaction.Stop();
+	Super::EndPlay(EndPlayReason);
 }
 
 void ADbdPlaytestPlayerController::UpdateRotation(float DeltaTime)
@@ -65,14 +133,24 @@ void ADbdPlaytestPlayerController::UpdateRotation(float DeltaTime)
 	// The engine applies and clears RotationInput inside PlayerTick, after this frame's input was read; mouse look must be added here.
 	float DeltaX = 0.f, DeltaY = 0.f;
 	GetInputMouseDelta(DeltaX, DeltaY);
-	RotationInput.Yaw += DeltaX * MouseScale;
-	RotationInput.Pitch += DeltaY * MouseScale;
+	RotationInput.Yaw += DeltaX * MouseScale * MouseSensitivity;
+	RotationInput.Pitch += DeltaY * MouseScale * MouseSensitivity;
 	Super::UpdateRotation(DeltaTime);
+}
+
+bool ADbdPlaytestPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	const bool bHandled = Super::InputKey(Params);
+	// Ctrl is held to crouch, so a key pressed with it is meant for the game. A key that is not reported as handled goes on to the editor's shortcuts
+	// when Play runs in a window of its own: Ctrl+Shift+W would open the Widget Reflector and take the focus.
+	const FModifierKeysState Modifiers = FSlateApplication::Get().GetModifierKeys();
+	return bHandled || (Modifiers.IsControlDown() && !Modifiers.IsAltDown());
 }
 
 void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+	RestoreMouseCapture();
 
 	ACharacter* Survivor = Cast<ACharacter>(GetPawn());
 	if (!Survivor)
@@ -80,8 +158,22 @@ void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 		return;
 	}
 
-	ApplyInput(Survivor);
+	if (!Interaction.IsActive())
+	{
+		ApplyInput(Survivor);
+	}
 	ApplyCosmeticKeys(Survivor);
+
+	FDbdPlaytestInteraction::FInput InteractionInput;
+	InteractionInput.bPressed = WasInputKeyJustPressed(EKeys::SpaceBar);
+	InteractionInput.bSprinting = IsSprintKeyDown();
+	InteractionInput.bStaggering = Animation.IsFallingOrStaggering();
+	Interaction.Tick(InteractionInput);
+	if (Interaction.IsActive())
+	{
+		// An interaction makes a crouched survivor stand up; afterwards only a held key crouches it again.
+		bCrouchToggled = false;
+	}
 
 	Animation.Tick(Survivor);
 	Cosmetics.Tick(Survivor);
@@ -92,11 +184,17 @@ void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 		NextDiagnosticsTime = World->GetTimeSeconds() + 1.0;
 		Animation.LogDiagnostics(Survivor);
 		Cosmetics.LogDiagnostics(Survivor);
+		Interaction.LogDiagnostics();
 		const ULocalPlayer* LocalPlayer = GetLocalPlayer();
 		const FViewport* Viewport = LocalPlayer && LocalPlayer->ViewportClient ? LocalPlayer->ViewportClient->Viewport : nullptr;
 		UE_LOG(LogDbdPlaytest, Verbose, TEXT("Playtest: mouse capture=%d focus=%d controlRotation=%s"),
 			Viewport && Viewport->HasMouseCapture(), Viewport && Viewport->HasFocus(), *GetControlRotation().ToCompactString());
 	}
+}
+
+bool ADbdPlaytestPlayerController::IsSprintKeyDown() const
+{
+	return IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
 }
 
 void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
@@ -114,20 +212,25 @@ void ADbdPlaytestPlayerController::ApplyInput(ACharacter* Survivor)
 	}
 
 	// The crouched speed is a value of its own (MaxWalkSpeedCrouched), so sprint has no effect while crouched.
-	Survivor->GetCharacterMovement()->MaxWalkSpeed = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift) ? SprintMoveSpeed : WalkMoveSpeed;
+	Survivor->GetCharacterMovement()->MaxWalkSpeed = IsSprintKeyDown() ? SprintMoveSpeed : WalkMoveSpeed;
+	Animation.LimitMoveSpeed(Survivor);
 
+	const bool bCrouchHeld = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	if (WasInputKeyJustPressed(EKeys::C))
 	{
-		if (Survivor->bIsCrouched)
-		{
-			Survivor->UnCrouch();
-		}
-		else
-		{
-			Survivor->GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
-			Survivor->Crouch();
-		}
+		bCrouchToggled = !bCrouchToggled;
 	}
+	if (bCrouchWasHeld && !bCrouchHeld)
+	{
+		bCrouchToggled = false;
+	}
+	bCrouchWasHeld = bCrouchHeld;
+
+	// The movement component crouches and stands up to match this flag on every update, so standing up below a low ceiling happens once there is room.
+	// ACharacter::Crouch cannot be used for it: it has no effect while the survivor is still crouched below such a ceiling.
+	UCharacterMovementComponent* Movement = Survivor->GetCharacterMovement();
+	Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
+	Movement->bWantsToCrouch = bCrouchHeld || bCrouchToggled;
 }
 
 void ADbdPlaytestPlayerController::ApplyCosmeticKeys(ACharacter* Survivor)
@@ -168,7 +271,20 @@ bool ADbdPlaytestPlayerController::PlaytestItem(FName ItemId)
 	return Survivor && Cosmetics.WearItem(Survivor, ItemId);
 }
 
+void ADbdPlaytestPlayerController::PlaytestSensitivity(float Sensitivity)
+{
+	MouseSensitivity = FMath::Clamp(Sensitivity, MinSensitivity, MaxSensitivity);
+	GConfig->SetFloat(SettingsSection, SensitivityKey, MouseSensitivity, GEditorPerProjectIni);
+	GConfig->Flush(false, GEditorPerProjectIni);
+	ClientMessage(FString::Printf(TEXT("Mouse sensitivity %.2f"), MouseSensitivity));
+}
+
 void ADbdPlaytestPlayerController::PlaytestCosmetics()
 {
 	Cosmetics.LogList();
+}
+
+bool ADbdPlaytestPlayerController::PlaytestInteract()
+{
+	return Interaction.Interact();
 }

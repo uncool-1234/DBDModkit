@@ -187,7 +187,7 @@ namespace ProceduralLayout
 		bool bExitGate = false;   // derives from the game's EscapeDoor
 		TArray<FString> ActorTags;
 		TArray<FTemplateComponent> Components;
-		TMap<FString, EDirection> Borders; // spawner variable, side
+		TMap<FString, TArray<EDirection>> Borders; // spawner variable, sides it is listed under, in the order of the list
 		TMap<FString, TArray<FString>> RandomizerSpawners; // randomizer variable, spawner variables
 		TArray<TArray<FScriptOp>> RandomizerScripts; // one per class, base class first
 		TArray<FGeneratorRule> GeneratorRules;
