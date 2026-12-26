@@ -933,7 +933,7 @@ namespace
 			return true;
 		}
 
-		// The neighbour cell on a side of a tile, turned with the tile, is a Blocker.
+		// The neighbour cell on a side of a tile is a Blocker. The game takes the side as a direction of the map, whatever the yaw of the tile; CUE4Parse turns it with the tile.
 		bool HasBlockerAt(const FTileInstance& Tile, EDirection Side) const
 		{
 			int32 OffsetX = 0, OffsetY = 0;
@@ -948,9 +948,12 @@ namespace
 			case EDirection::DownLeft: OffsetX = -1; OffsetY = 1; break;
 			case EDirection::DownRight: OffsetX = 1; OffsetY = 1; break;
 			}
-			if (Tile.Flags & FlagDiagonal) Swap(OffsetX, OffsetY);
-			if (Tile.Flags & FlagHorizontal) OffsetX = -OffsetX;
-			if (Tile.Flags & FlagVertical) OffsetY = -OffsetY;
+			if (Input.bCue4ParseRules)
+			{
+				if (Tile.Flags & FlagDiagonal) Swap(OffsetX, OffsetY);
+				if (Tile.Flags & FlagHorizontal) OffsetX = -OffsetX;
+				if (Tile.Flags & FlagVertical) OffsetY = -OffsetY;
+			}
 			const int32 X = Tile.X + OffsetX;
 			const int32 Y = Tile.Y + OffsetY;
 			return X >= 0 && X < Input.MapWidth && Y >= 0 && Y < Input.MapHeight && Input.Cells[Y * Input.MapWidth + X].Type == Input.BlockerType;
