@@ -139,7 +139,7 @@ The game tests the collision with one overlap query per box: all object types, c
 
 - it has the tag `BorderObject`, or it has the tag `SpawnCheckCollision`, blocks the channel `Pawn` and is not of the object type `Ground`. The tags of a component are its own, those of its actor and, for a child actor, those of the component and the actor it hangs on, upwards;
 - it does not have the tag `IgnoreMapCollision`;
-- it belongs neither to the tile or piece of the object nor to an actor that this tile's spawners placed, its child actors included. The child actors of the tile or piece itself do block.
+- it belongs neither to the tile or piece of the object nor to an actor whose owner is that tile (what its spawners placed). The child actors of the tile or piece itself do block. The layout also leaves out the child actors of an actor that the tile's spawners placed. That part is inferred: the game's client code gives child actors no owner, so by it they would block, but the `Frm_Silo` match has two hay stacks that touch the corn of a corn row of their own tile.
 
 The game's level builder gives every actor it spawns the tag `BorderObject`: quadrant pieces, content, everything nested in content, and edge objects. Tiles, the basement actor and the exit gates with their content do not get it, so of these only what is tagged in the Blueprint blocks.
 

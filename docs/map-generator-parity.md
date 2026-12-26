@@ -63,7 +63,7 @@ A rule that was fitted to a match says little about other maps. For a new dump, 
 | `Hos_Treatment`, pieces and content | 218 of 231 predicted actors, 75 door actors not predicted |
 | `Hos_Treatment`, edge objects | 6 of 67 |
 
-The present rules for content, quadrant yaw and edge objects were completed with the dumps, so they have no blind result yet. For edge objects the matches cannot tell apart complex and simple collision, whether child actors of the own tile block (those of an actor that the tile's spawners placed do not: two hay stacks of `Frm_Silo` touch the corn of a corn row of their own tile), and whether the response to pawns counts; these parts are read from the code only.
+The present rules for content, quadrant yaw and edge objects were completed with the dumps, so they have no blind result yet. For edge objects the matches cannot tell apart complex and simple collision, whether child actors of the own tile block, and whether the response to pawns counts; these parts are read from the code only. That child actors of an actor placed by the tile's spawners do not block is inferred from two hay stacks of `Frm_Silo`, which touch the corn of a corn row of their own tile, and differs from the client code, by which they would block. Other rules fit the three matches as well; a dump taken as the host on a corn map, with the collision, owner and parent component of each corn component, would decide it.
 
 ### Offline checks
 
