@@ -40,6 +40,8 @@ Types, schema recipes and gameplay tags are not stored in the profile: Suzie der
 
 `class` is the class that declares the property. The value is not in the profile: it is the one the jmap lists, for each derived class separately. An entry is needed when the constructor of the game's class sets another value than the editor's and cooked assets use the property, because cooked data omits values that equal the game's default. How the values are applied, and what that changes in the editor: [native-type-generation.md](native-type-generation.md#game-defaults-of-stock-classes).
 
+The DBD profile lists `VolumetricScatteringIntensity` of lights, `bUseDefaultCollision` of static mesh components, and `MaxDrawDistance` with `MaxDistanceFadeRange` of lights.
+
 Not supported, with a warning in the log: config properties, deprecated properties, object references, and entries the editor or the jmap does not have.
 
 
