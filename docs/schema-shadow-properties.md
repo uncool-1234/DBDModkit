@@ -1,6 +1,6 @@
 # Schema recipes and shadow properties
 
-Cooked data uses unversioned property serialization: the loader derives the property order of each struct from the type's reflection schema. Where the game's engine classes carry members the editor lacks (about 50 types, 160 members such as `AActor::TickIntervalOnDS`, `UMaterial::bIsGroundTagged`), the editor schema would desynchronize. Recipes describe the game's full property list of those types; members the editor type lacks become **shadow properties** that are read and discarded.
+Cooked data uses unversioned property serialization: the loader derives the property order of each struct from the type's reflection schema. Where the game's engine classes carry members the editor lacks (about 50 types, 160 members such as `AActor::TickIntervalOnDS`, `UMaterial::bIsGroundTagged`), the editor schema would desynchronize. Recipes describe the game's full property list of those types; members the editor type lacks become **shadow properties** that are read and discarded ([a profile can have values kept](#kept-values)).
 
 ## Engine side (`UObject/UnversionedSchemaOverride.h`)
 
@@ -21,6 +21,16 @@ No recipe file exists. Suzie compares the game's property list of each editor ty
 - Editor types whose short name is shared by several editor types are left alone.
 - Startup counters (`Schema overrides: <types> types, <shadows> shadow properties, <skipped> skipped`; DBD 10.3.1: 50/160/0) match the gate values of the sweep harness.
 - `-SuzieDumpDerived=<dir>` writes the derived recipe records as `engine_diff.json` for inspection (record keys: top of `Private/Gen/SzJmapSource.cpp`).
+
+## Kept values
+
+The profile can list shadow properties whose values are wanted: `shadow_values` of `schema/overrides.json`, entries of `class` and `property`. The value is then not dropped but kept for the object that is being loaded, and other plugins ask for it with `ISuzieShadowValues::Get()->Find(Object, Property, Value)` (`Suzie/Public/SuzieShadowValues.h`, header only).
+
+- In the recipe, a recording property (`Private/Gen/SzShadowValues.cpp`) takes the place of the shadow. It has no numeric cast flags, so the loader calls its `SerializeItem`, which reads the same bytes; the object comes from the loader's serialize context. Other shadows and the startup counters are unaffected; an empty list registers nothing.
+- Cooked data omits a value equal to the archetype's. `Find` therefore goes from the object through its archetypes (instance, template, template of the parent class) to the first one with a value. False means that the value is the default of the game's native class.
+- The table is filled on the loader threads under a lock. Its keys hold the serial number of the object, so an object at a reused address has no value; entries of collected objects are removed after each garbage collection.
+- Integer and enum properties without array dimension only. A value of 0 has no bytes in the unversioned format: `Find` returns the archetype's value for it. A duplicate of an object has no value of its own.
+- `Shadow values kept: <class>.<property>` is logged per entry, a warning per entry that is no such property. `Suzie.DumpShadowValues <file>` writes all kept values.
 
 ## Aliases and overrides
 
