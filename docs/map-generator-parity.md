@@ -29,8 +29,7 @@ In the order of expected use.
 3. **Offerings, perks and killer items** that add or move chests, hooks, hatches or the basement. Needs the game's code and one match per offering.
 4. **Theme spawners** are visited in the game's object table order, which is not known. Needs a dump of a map that has them.
 5. **Generator class.** The rule (`ObjectSpawnModifier` of the spawn point) comes from the matches, 17 of 17; the place in the game's code is not found.
-6. **Coverage.** Rules no compared match exercises (the fallback, adding pallets or hooks below the minimum, chest weights below 1, border spawners listed under several sides or on by default) are read from the code only.
-7. **Border sides of turned tiles.** The game's code looks at the neighbour in the direction of the map, whatever the yaw of the tile; the generator turns the direction with the tile. No compared match has a turned tile with border sides. Of all tilemaps only `Ind_Mine` differs: on the tile at cell 4,5 the end post of the fence stands on the other side.
+6. **Coverage.** Rules no compared match exercises (the fallback, adding pallets or hooks below the minimum, chest weights below 1, border spawners listed under several sides, on by default or on a turned tile) are read from the code only.
 
 Dumps that would help most: an outdoor map with four survivors that has not been compared (edge objects and a blind test), a second indoor map such as `Qat_Lab` or `Fin_Hideout`, a map of `Eng_Street`, a second match on `Frm_Silo` or another map with corn, and a match with a known offering. A dump always comes from a client: matches run on dedicated servers.
 
