@@ -51,6 +51,7 @@ Present state of gaps; nothing here is a plan.
 - The uniform buffer alias and the uniform buffer translation exist for D3D12 only. The translation supports a single GPU (no `-MaxGPUCount` above 1).
 - Defaults for game uniform buffer members the editor lacks (black or white textures, a point sampler, zero constants) are verified on the sweeps (300 materials on a sphere), not on full game scenes.
 - `BP_ST_Basement01` (default material shader map) and `BP_TL_St_2x2_Shrine_Hti` (native DestructibleMesh payload) load with logged errors.
+- Lights without a draw distance of their own, new ones in project maps included, fade out from 15 m to 35 m of the camera, as in the game ([native-type-generation.md](native-type-generation.md#game-defaults-of-stock-classes)). An overview of a map from above therefore shows few of its local lights; `r.LightMaxDrawDistanceScale 10` in the console shows them all.
 - Static switches and base property overrides of a MIC with a cooked parent are not available.
 - The MIC editor shows cooked parameters under "Global ..." groups (cooked data has no group names).
 

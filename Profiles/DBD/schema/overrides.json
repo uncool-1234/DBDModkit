@@ -7,7 +7,11 @@
     ],
     "game_defaults": [
       { "class": "/Script/Engine.LightComponentBase", "property": "VolumetricScatteringIntensity" },
-      { "class": "/Script/Engine.StaticMeshComponent", "property": "bUseDefaultCollision" }
+      { "class": "/Script/Engine.StaticMeshComponent", "property": "bUseDefaultCollision" },
+        { "class": "/Script/Engine.LightComponent", "property": "MaxDrawDistance" },
+        { "class": "/Script/Engine.LightComponent", "property": "MaxDistanceFadeRange" },
+        { "class": "/Script/Engine.LightComponent", "property": "LightingChannels" },
+        { "class": "/Script/Engine.PrimitiveComponent", "property": "LightingChannels" }
     ]
   },
   "structs": {
