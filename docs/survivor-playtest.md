@@ -10,7 +10,7 @@ Generate a map with the Map Generator ([map-generator.md](map-generator.md)); th
 
 | Input | Action |
 |---|---|
-| Mouse | look; the viewport captures the mouse when Play starts |
+| Mouse | look; the mouse is captured when Play starts and again on return from another window. Shift+F1 frees it, a click into the game captures it |
 | W A S D | move relative to the camera |
 | Shift | sprint while held (400 cm/s; walk 226, crouched 113 with or without Shift) |
 | Ctrl (left or right) | crouch while held; releasing it always stands up, also after C |
@@ -27,7 +27,9 @@ A crouched survivor stands up first. Nothing is held during an interaction, and 
 
 A key pressed together with Ctrl does not reach the editor's shortcuts while the game has the focus, both in the level viewport and in a play window of its own.
 
-Console commands during Play: `PlaytestOutfit <id>`, `PlaytestItem <id>`, `PlaytestCosmetics`, which logs every outfit and item id, and `PlaytestInteract`, which does what Space does. The ids are the row names of the game's tables.
+Mouse sensitivity: `PlaytestSensitivity <factor>` in the console during Play (1 is the default, 2 turns twice as fast). It is saved for the project (`[DbdPlaytest]` `MouseSensitivity` in `EditorPerProjectUserSettings.ini`).
+
+Other console commands during Play: `PlaytestOutfit <id>`, `PlaytestItem <id>`, `PlaytestCosmetics`, which logs every outfit and item id, and `PlaytestInteract`, which does what Space does. The ids are the row names of the game's tables.
 
 `Playtest.DumpObject <object path> <out file>` (any time) exports every property of an object; for a class also its default object and sparse class data (baked state machines, property bindings), for a data table its rows.
 
