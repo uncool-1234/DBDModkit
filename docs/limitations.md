@@ -90,6 +90,8 @@ Present state of gaps; nothing here is a plan.
 - Quadrant pieces appear only where the paths of the tilemap enclose a shape and the tile at its corner has a quadrant spawner with a category. Indoor maps such as `Hos_Treatment` have them; on the outdoor maps the only shapes are corners of the fence, whose tiles have no such spawner.
 - Survivor, killer and item spawn points and event content are not placed. Cage spawners that are active by default spawn the cage of the Calamari game mode.
 - The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor. The survivor play test ([survivor-playtest.md](survivor-playtest.md)) runs its own movement and animation code.
+- Components that the game does not show on PC (`platformHidden`) are only made invisible. That the game keeps their collision and creates the child actors of such components is read from its code, which tests the detail mode mask only where it creates render state; that the child actors exist is also seen in a match (26 on `Hos_Treatment`). An invisible component with collision can therefore stand in the way. No component whose collision counts for edge objects has such a mask on the three compared maps, so the matches do not test this.
+- Whether the actors of such child actor components are visible in the game is not known; the generator shows them.
 - The `Paradise` sublevel is added unchanged below the map plane; it is the post-game scene and is not a surround.
 
 ## Survivor play test

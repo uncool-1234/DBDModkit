@@ -10,7 +10,7 @@ A profile is a directory `Profiles\<Game>\` of the modkit repository (in an inst
 | `project.json` | the editor's setup window (`Suzie\Source\Suzie\Private\Setup\SzProjectSetup.cpp`) | the data files a project folder holds (`data_files`: `key`, `extension`, `required`, `description`) and the game install probe (`game`: `name`, `probe`) |
 | `packaging.json` | `publish-engine.ps1` | release names, engine branch, template, forbidden files, smoke test log checks |
 | `schema/aliases.json` | Suzie | `types`: game type path to editor type path; `by_leaf_fallback` (opt-in leaf name match) |
-| `schema/overrides.json` | Suzie | generation policy: abstract rules, class/struct/enum flags, `structs.row_struct` (`keep_super_guarded` or `drop_super`) |
+| `schema/overrides.json` | Suzie | generation policy: abstract rules, class/struct/enum flags, `structs.row_struct` (`keep_super_guarded` or `drop_super`), `shadow_values` ([schema-shadow-properties.md](schema-shadow-properties.md#kept-values)) |
 | `load/skip.json` | Suzie | `skip_export_classes` (exports skipped on load, `include_derived`) and `post_serialize` (handler name per class, provided by the extension) |
 | `load/native_ops.json` | Suzie | structs whose C++ struct ops come from the extension |
 | `game_files.txt` | Suzie, `Suzie.CheckGameFiles` | the game build the profile describes: a `build=<name>` line and lines `<path relative to the Paks folder> <SHA-1>`; Suzie hashes the files at every start and, when one differs or is missing, logs a `LogSuzie` warning `Game files: The installed game is not the build ...` and shows it as an editor notification (not with `-unattended`) |
