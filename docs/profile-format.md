@@ -10,7 +10,7 @@ A profile is a directory `Profiles\<Game>\` of the modkit repository (in an inst
 | `project.json` | the editor's setup window (`Suzie\Source\Suzie\Private\Setup\SzProjectSetup.cpp`) | the data files a project folder holds (`data_files`: `key`, `extension`, `required`, `description`) and the game install probe (`game`: `name`, `probe`) |
 | `packaging.json` | `publish-engine.ps1` | release names, engine branch, template, forbidden files, smoke test log checks |
 | `schema/aliases.json` | Suzie | `types`: game type path to editor type path; `by_leaf_fallback` (opt-in leaf name match) |
-| `schema/overrides.json` | Suzie | generation policy: abstract rules, class/struct/enum flags, `structs.row_struct` (`keep_super_guarded` or `drop_super`) |
+| `schema/overrides.json` | Suzie | generation policy: abstract rules, class/struct/enum flags, `structs.row_struct` (`keep_super_guarded` or `drop_super`), `classes.game_defaults` ([below](#game-defaults-of-stock-classes)) |
 | `load/skip.json` | Suzie | `skip_export_classes` (exports skipped on load, `include_derived`) and `post_serialize` (handler name per class, provided by the extension) |
 | `load/native_ops.json` | Suzie | structs whose C++ struct ops come from the extension |
 | `game_files.txt` | Suzie, `Suzie.CheckGameFiles` | the game build the profile describes: a `build=<name>` line and lines `<path relative to the Paks folder> <SHA-1>`; Suzie hashes the files at every start and, when one differs or is missing, logs a `LogSuzie` warning `Game files: The installed game is not the build ...` and shows it as an editor notification (not with `-unattended`) |
@@ -26,6 +26,21 @@ Types, schema recipes and gameplay tags are not stored in the profile: Suzie der
 ## profile.json keys
 
 `format` (integer, `1`; not read by Suzie or the engine), `id`, `description`, `aliases`, `overrides`, `skip`, `tags`, `game_files`, `native_ops`, `extension_module` (game plugin module loaded by Suzie before generation), `conflicting_plugins` (list of `{plugin, disable_switch}`: when such a plugin is enabled and its switch is absent, Suzie idles).
+
+
+## Game defaults of stock classes
+
+`classes.game_defaults` of `schema/overrides.json` lists properties of stock engine classes that take the default of the game's build of the class:
+
+```json
+"game_defaults": [
+  { "class": "/Script/Engine.LightComponentBase", "property": "VolumetricScatteringIntensity" }
+]
+```
+
+`class` is the class that declares the property. The value is not in the profile: it is the one the jmap lists, for each derived class separately. An entry is needed when the constructor of the game's class sets another value than the editor's and cooked assets use the property, because cooked data omits values that equal the game's default. How the values are applied, and what that changes in the editor: [native-type-generation.md](native-type-generation.md#game-defaults-of-stock-classes).
+
+Not supported, with a warning in the log: config properties, deprecated properties, object references, and entries the editor or the jmap does not have.
 
 
 ## engine.ini

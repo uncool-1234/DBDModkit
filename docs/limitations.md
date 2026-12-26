@@ -5,7 +5,7 @@ Present state of gaps; nothing here is a plan.
 ## Generated types
 
 - Game functions of generated classes are script stubs (empty bodies) unless the `DBDModkitGame` plugin registers a native implementation for them. Calls to the 25 stub functions do nothing.
-- Jmap property values that name an object which does not exist at generation time keep the constructor's value (startup log: `unresolvedObjects`; a reference into a class default object is counted as `cdoInternal`). Stock engine classes' default objects are not changed.
+- Jmap property values that name an object which does not exist at generation time keep the constructor's value (startup log: `unresolvedObjects`; a reference into a class default object is counted as `cdoInternal`). Of stock engine classes only the properties listed in the profile take the game's defaults ([native-type-generation.md](native-type-generation.md#game-defaults-of-stock-classes)); an omitted value of any other property whose default differs loads with the editor's default.
 - Jmap values of members the editor does not have (for example stock members deprecated in 5.7.4) are not applied.
 - Values of instanced properties are applied only when every object reference in them lies inside the class default object. A value with a reference to another object, or to the default object itself, is not applied, and the property keeps the constructor's value.
 - When a Blueprint replaces the class of a native component with a derived class, a value that the native class sets to the default of the original component class cannot be told from an unset one; the component keeps the default of the derived class.
@@ -89,6 +89,7 @@ Present state of gaps; nothing here is a plan.
 - Exit gates are content of escape tiles, so a map whose tile layout places none has none.
 - Quadrant pieces appear only where the paths of the tilemap enclose a shape and the tile at its corner has a quadrant spawner with a category. Indoor maps such as `Hos_Treatment` have them; on the outdoor maps the only shapes are corners of the fence, whose tiles have no such spawner.
 - Survivor, killer and item spawn points and event content are not placed. Cage spawners that are active by default spawn the cage of the Calamari game mode.
+- Right after generation, some static mesh components with `bUseDefaultCollision` (mostly the first component of a mesh) still have the collision of their template. They take that of the mesh when the map is played or loaded.
 - The generated map is not checked for collision, navigation or walkability, and gameplay Blueprints run no game logic in the editor. The survivor play test ([survivor-playtest.md](survivor-playtest.md)) runs its own movement and animation code.
 - The `Paradise` sublevel is added unchanged below the map plane; it is the post-game scene and is not a surround.
 

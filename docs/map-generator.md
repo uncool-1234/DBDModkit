@@ -137,11 +137,11 @@ The game tests the collision with one overlap query per box: all object types, c
 
 - it has the tag `BorderObject`, or it has the tag `SpawnCheckCollision`, blocks the channel `Pawn` and is not of the object type `Ground`. The tags of a component are its own, those of its actor and, for a child actor, those of the component and the actor it hangs on, upwards;
 - it does not have the tag `IgnoreMapCollision`;
-- it belongs neither to the tile or piece of the object nor to an actor that this tile's spawners placed. The child actors of both have no owner in the game and do block.
+- it belongs neither to the tile or piece of the object nor to an actor that this tile's spawners placed, its child actors included. The child actors of the tile or piece itself do block.
 
 The game's level builder gives every actor it spawns the tag `BorderObject`: quadrant pieces, content, everything nested in content, and edge objects. Tiles, the basement actor and the exit gates with their content do not get it, so of these only what is tagged in the Blueprint blocks.
 
-The layout makes the same test on data (`AddObstacles`, `Touches`): the triangles of a mesh from its cooked physics data, or its simple shapes when the mesh uses simple collision as complex; box, sphere and capsule components. The hull of points stands for spheres and capsules. `BP_CollisionTool` creates its shape in its construction script, so the reader takes it from the settings of the child actor component.
+The layout makes the same test on data (`AddObstacles`, `Touches`): the triangles of a mesh from its cooked physics data, or its simple shapes when the mesh uses simple collision as complex; box, sphere and capsule components. The hull of points stands for spheres and capsules. A mesh component with `bUseDefaultCollision` has the collision settings of its mesh, whatever profile its template names. `BP_CollisionTool` creates its shape in its construction script, so the reader takes it from the settings of the child actor component.
 
 ### Notes
 
