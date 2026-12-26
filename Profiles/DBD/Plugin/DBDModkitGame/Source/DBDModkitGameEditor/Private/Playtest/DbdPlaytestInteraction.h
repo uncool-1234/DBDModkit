@@ -94,7 +94,7 @@ private:
 		float Duration = 0.f;     // of the montage at PlayRate
 		float ReleaseTime = 0.f;  // the first time at or after the release fraction at which the capsule is free
 		float Rise = 0.f;         // height of the floor at the release above the floor at the start
-		float Reach = 0.f;        // distance the survivor is moved beyond the root motion by the release
+		FVector Shift = FVector::ZeroVector; // horizontal way the survivor is moved off the root motion by the release
 	};
 
 	struct FFallingPallet

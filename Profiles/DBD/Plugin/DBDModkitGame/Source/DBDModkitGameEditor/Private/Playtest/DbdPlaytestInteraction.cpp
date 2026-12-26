@@ -518,8 +518,7 @@ FTransform FDbdPlaytestInteraction::GetPathTransform(const FCandidate& Candidate
 	Result.SetScale3D(Candidate.Snap.GetScale3D());
 	if (Candidate.ReleaseTime > 0.f)
 	{
-		const FVector Offset = Candidate.Snap.GetRotation().GetForwardVector() * Candidate.Reach + FVector(0.0, 0.0, Candidate.Rise);
-		Result.AddToTranslation(Offset * FMath::Min(Time / Candidate.ReleaseTime, 1.f));
+		Result.AddToTranslation((Candidate.Shift + FVector(0.0, 0.0, Candidate.Rise)) * FMath::Min(Time / Candidate.ReleaseTime, 1.f));
 	}
 	return Result;
 }
@@ -561,11 +560,15 @@ const TCHAR* FDbdPlaytestInteraction::BuildPath(const FDefinition& Definition, A
 	// A round capsule touches a walkable slope at most this much above the floor below its centre. One that rests higher stands on an edge beside it,
 	// such as the window sill.
 	const double MaxEdgeHeight = StandingRadius * (1.0 / Movement->GetWalkableFloorZ() - 1.0);
-	const auto FindRelease = [&](float Reach)
+	const FVector Forward = Out.Snap.GetRotation().GetForwardVector();
+	const FVector Right = Out.Snap.GetRotation().GetRightVector();
+	const auto FindRelease = [&](bool bStraight, float Reach)
 	{
 		for (float Time = Out.Duration * Definition.ReleaseFraction; Time <= Out.Duration + UE_KINDA_SMALL_NUMBER; Time += 1.f / PathRate)
 		{
-			const FVector Location = GetPathTransform(Out, Time).GetLocation() + Out.Snap.GetRotation().GetForwardVector() * Reach;
+			FVector Location = GetPathTransform(Out, Time).GetLocation();
+			const FVector Shift = Forward * Reach - (bStraight ? Right * FVector::DotProduct(Location - Out.Snap.GetLocation(), Right) : FVector::ZeroVector);
+			Location += Shift;
 			float Rise = 0.f;
 			bool bFree = IsCapsuleFree(Location);
 			FHitResult Rest, Below;
@@ -581,14 +584,15 @@ const TCHAR* FDbdPlaytestInteraction::BuildPath(const FDefinition& Definition, A
 			{
 				Out.ReleaseTime = Time;
 				Out.Rise = Rise;
-				Out.Reach = Reach;
+				Out.Shift = Shift;
 				return true;
 			}
 		}
 		return false;
 	};
-	// The root motion of the fast pallet vault ends with the capsule 1 cm inside the collider of the fallen pallet.
-	return FindRelease(0.f) || FindRelease(MaxReach) ? nullptr : TEXT("no free space behind");
+	// The root motion of the fast pallet vault ends with the capsule 1 cm inside the collider of the fallen pallet, and that of the slow window vault
+	// 14 cm beside the line straight through the window, on which the definition stands.
+	return FindRelease(false, 0.f) || FindRelease(false, MaxReach) || FindRelease(true, 0.f) || FindRelease(true, MaxReach) ? nullptr : TEXT("no free space behind");
 }
 
 bool FDbdPlaytestInteraction::FindCandidate(FCandidate& Out, TArray<FString>* OutReasons)
