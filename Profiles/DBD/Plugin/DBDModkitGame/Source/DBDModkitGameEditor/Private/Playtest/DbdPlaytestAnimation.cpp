@@ -4,7 +4,10 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimNode_StateMachine.h"
 #include "Animation/AnimationAsset.h"
+#include "Animation/BlendSpace.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -22,15 +25,17 @@ namespace
 	constexpr double RunSpeed = 400.0;
 	constexpr double WalkSpeedFraction = 0.565;
 
+	const FName FallMachineName(TEXT("Fall_SM"));
+
 	const FGameplayTag* GetTag(const FProperty* Property, const void* Container)
 	{
 		const FStructProperty* StructProperty = CastField<FStructProperty>(Property);
 		return StructProperty && StructProperty->Struct == FGameplayTag::StaticStruct() ? StructProperty->ContainerPtrToValuePtr<FGameplayTag>(Container) : nullptr;
 	}
 
-	UObject* FindCollection(const UAnimInstance* LayerInstance)
+	UObject* FindCollection(const UAnimInstance* AnimInstance)
 	{
-		const FArrayProperty* ArrayProperty = FindFProperty<FArrayProperty>(LayerInstance->GetClass(), TEXT("_taggedAnimCollections"));
+		const FArrayProperty* ArrayProperty = FindFProperty<FArrayProperty>(AnimInstance->GetClass(), TEXT("_taggedAnimCollections"));
 		const FStructProperty* EntryProperty = ArrayProperty ? CastField<FStructProperty>(ArrayProperty->Inner) : nullptr;
 		const FProperty* TagProperty = EntryProperty ? FindFProperty<FProperty>(EntryProperty->Struct, TEXT("Tag")) : nullptr;
 		const FObjectPropertyBase* CollectionProperty = EntryProperty ? FindFProperty<FObjectPropertyBase>(EntryProperty->Struct, TEXT("AnimCollection")) : nullptr;
@@ -38,7 +43,7 @@ namespace
 		{
 			return nullptr;
 		}
-		FScriptArrayHelper Entries(ArrayProperty, ArrayProperty->ContainerPtrToValuePtr<void>(LayerInstance));
+		FScriptArrayHelper Entries(ArrayProperty, ArrayProperty->ContainerPtrToValuePtr<void>(AnimInstance));
 		for (int32 Index = 0; Index < Entries.Num(); ++Index)
 		{
 			const FGameplayTag* Tag = GetTag(TagProperty, Entries.GetRawPtr(Index));
@@ -85,6 +90,42 @@ namespace
 		}
 	}
 
+	UCurveFloat* GetCurve(const ACharacter* Survivor, const TCHAR* Name)
+	{
+		const FObjectPropertyBase* Property = FindFProperty<FObjectPropertyBase>(Survivor->GetClass(), Name);
+		return Property ? Cast<UCurveFloat>(Property->GetObjectPropertyValue_InContainer(Survivor)) : nullptr;
+	}
+
+	double GetMinFallHeight(const ACharacter* Survivor)
+	{
+		const FFloatProperty* Property = FindFProperty<FFloatProperty>(Survivor->GetClass(), TEXT("MinFallHeight"));
+		return Property ? Property->GetPropertyValue_InContainer(Survivor) : 0.0;
+	}
+
+	// Playing time of the blend space in this variable at a speed; its samples differ in length.
+	double GetBlendSpaceLength(const UAnimInstance* AnimInstance, const TCHAR* Name, double Speed)
+	{
+		const FObjectPropertyBase* Property = FindFProperty<FObjectPropertyBase>(AnimInstance->GetClass(), Name);
+		const UBlendSpace* BlendSpace = Property ? Cast<UBlendSpace>(Property->GetObjectPropertyValue_InContainer(AnimInstance)) : nullptr;
+		TArray<FBlendSampleData> Samples;
+		int32 TriangulationIndex = INDEX_NONE;
+		return BlendSpace && BlendSpace->GetSamplesFromBlendInput(FVector(Speed, 0.0, 0.0), Samples, TriangulationIndex, true)
+			? BlendSpace->GetAnimationLengthFromSampleData(Samples) : 0.0;
+	}
+
+	double GetCrossfade(const FBakedAnimationStateMachine& Machine, FName From, FName To)
+	{
+		for (const FAnimationTransitionBetweenStates& Transition : Machine.Transitions)
+		{
+			if (Machine.States.IsValidIndex(Transition.PreviousState) && Machine.States[Transition.PreviousState].StateName == From
+				&& Machine.States.IsValidIndex(Transition.NextState) && Machine.States[Transition.NextState].StateName == To)
+			{
+				return Transition.CrossfadeDuration;
+			}
+		}
+		return 0.0;
+	}
+
 	FString DescribeStateMachines(UAnimInstance* AnimInstance)
 	{
 		TArray<FString> States;
@@ -104,7 +145,11 @@ namespace
 void FDbdPlaytestAnimation::Start(ACharacter* Survivor)
 {
 	Properties.Reset();
-	LayerInstanceWithClips.Reset();
+	InstancesWithClips.Reset();
+	bFalling = false;
+	bInAir = false;
+	StaggerDuration = 0.0;
+	StaggerTimeLeft = 0.0;
 	LayerClass = LoadClass<UAnimInstance>(nullptr, LocomotionLayerPath);
 	if (!LayerClass.IsValid())
 	{
@@ -130,40 +175,106 @@ void FDbdPlaytestAnimation::Tick(ACharacter* Survivor)
 		LayerInstance = Mesh->GetLinkedAnimLayerInstanceByClass(Layer);
 		UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest: locomotion layer %s on %s: %s"), *Layer->GetName(), *GetNameSafe(MainInstance->GetClass()), LayerInstance ? TEXT("linked") : TEXT("not linked"));
 	}
-	if (LayerInstance && LayerInstanceWithClips.Get() != LayerInstance)
-	{
-		AssignClips(LayerInstance);
-		LayerInstanceWithClips = LayerInstance;
-	}
 
+	for (auto It = InstancesWithClips.CreateIterator(); It; ++It)
+	{
+		if (!It->IsValid())
+		{
+			It.RemoveCurrent();
+		}
+	}
+	Mesh->ForEachAnimInstance([this](UAnimInstance* AnimInstance)
+	{
+		if (AnimInstance && !InstancesWithClips.Contains(AnimInstance) && FindCollection(AnimInstance))
+		{
+			AssignClips(AnimInstance);
+			InstancesWithClips.Add(AnimInstance);
+		}
+	});
+
+	UpdateFall(Survivor);
 	const FAnimState State = MakeState(Survivor);
 	Mesh->ForEachAnimInstance([this, Survivor, &State](UAnimInstance* AnimInstance)
 	{
 		WriteState(Survivor, AnimInstance, State);
+		WriteFallRules(AnimInstance, State);
 	});
 }
 
-void FDbdPlaytestAnimation::AssignClips(UAnimInstance* LayerInstance)
+void FDbdPlaytestAnimation::UpdateFall(const ACharacter* Survivor)
+{
+	const UCharacterMovementComponent* Movement = Survivor->GetCharacterMovement();
+	const double FeetZ = Movement->GetActorFeetLocation().Z;
+	const bool bWasFalling = bFalling;
+	bFalling = Movement->IsFalling();
+	StaggerTimeLeft = FMath::Max(0.0, StaggerTimeLeft - Survivor->GetWorld()->GetDeltaSeconds());
+
+	if (bFalling)
+	{
+		FallApexZ = bWasFalling ? FMath::Max(FallApexZ, FeetZ) : FeetZ;
+		if (!bInAir)
+		{
+			// A fall counts from its start when no floor is near enough to end it before MinFallHeight. Steps, bumps and the release of a movement
+			// close above the ground stay invisible to the graphs.
+			const double HeightLeft = GetMinFallHeight(Survivor) - (FallApexZ - FeetZ);
+			FFindFloorResult Floor;
+			if (HeightLeft > 0.0)
+			{
+				Movement->ComputeFloorDist(Movement->UpdatedComponent->GetComponentLocation(), HeightLeft, HeightLeft, Floor, Survivor->GetCapsuleComponent()->GetScaledCapsuleRadius());
+			}
+			bInAir = !Floor.IsWalkableFloor();
+			if (bInAir)
+			{
+				StaggerTimeLeft = 0.0;
+			}
+		}
+	}
+	else if (bWasFalling)
+	{
+		bInAir = false;
+		const UCurveFloat* Curve = GetCurve(Survivor, TEXT("DropStaggerDuration"));
+		const double Height = FallApexZ - FeetZ;
+		const double Duration = Curve ? Curve->GetFloatValue(Height) : 0.0;
+		if (Duration > StaggerTimeLeft)
+		{
+			StaggerDuration = Duration;
+			StaggerTimeLeft = Duration;
+		}
+		UE_LOG(LogDbdPlaytest, Verbose, TEXT("Playtest: landed after %.1f cm, stagger %.2f s"), Height, StaggerTimeLeft);
+	}
+}
+
+void FDbdPlaytestAnimation::LimitMoveSpeed(ACharacter* Survivor) const
+{
+	// The curve's time axis is the elapsed fraction of the stagger, its value the fraction of the normal speed.
+	const UCurveFloat* Curve = StaggerTimeLeft > 0.0 ? GetCurve(Survivor, TEXT("DropStaggerMaxSpeed")) : nullptr;
+	const float Scale = Curve ? FMath::Clamp(Curve->GetFloatValue(1.0 - StaggerTimeLeft / StaggerDuration), 0.f, 1.f) : 1.f;
+	UCharacterMovementComponent* Movement = Survivor->GetCharacterMovement();
+	Movement->MaxWalkSpeed *= Scale;
+	Movement->MaxWalkSpeedCrouched = CastChecked<UCharacterMovementComponent>(Movement->GetArchetype())->MaxWalkSpeedCrouched * Scale;
+}
+
+void FDbdPlaytestAnimation::AssignClips(UAnimInstance* AnimInstance)
 {
 	TMap<FName, UObject*> Clips;
-	UObject* Collection = FindCollection(LayerInstance);
+	UObject* Collection = FindCollection(AnimInstance);
 	CollectClips(Collection, Clips);
 
 	// Every clip variable has a companion variable that holds its tag: _asStandIdle and _asStandIdleTag.
 	int32 Assigned = 0;
 	TArray<FString> Missing;
-	for (TFieldIterator<FProperty> It(LayerInstance->GetClass()); It; ++It)
+	for (TFieldIterator<FProperty> It(AnimInstance->GetClass()); It; ++It)
 	{
-		const FGameplayTag* Tag = GetTag(*It, LayerInstance);
+		const FGameplayTag* Tag = GetTag(*It, AnimInstance);
 		FString ClipName = It->GetName();
 		if (!Tag || !(ClipName.RemoveFromEnd(TEXT("Tag")) || ClipName.RemoveFromEnd(TEXT("Flag"))))
 		{
 			continue;
 		}
-		FObjectPropertyBase* ClipProperty = FindFProperty<FObjectPropertyBase>(LayerInstance->GetClass(), *ClipName);
+		FObjectPropertyBase* ClipProperty = FindFProperty<FObjectPropertyBase>(AnimInstance->GetClass(), *ClipName);
 		if (!ClipProperty)
 		{
-			ClipProperty = FindFProperty<FObjectPropertyBase>(LayerInstance->GetClass(), *(ClipName + TEXT("Animation")));
+			ClipProperty = FindFProperty<FObjectPropertyBase>(AnimInstance->GetClass(), *(ClipName + TEXT("Animation")));
 		}
 		if (!ClipProperty)
 		{
@@ -172,7 +283,7 @@ void FDbdPlaytestAnimation::AssignClips(UAnimInstance* LayerInstance)
 		UObject* const* Clip = Clips.Find(Tag->GetTagName());
 		if (Clip && (*Clip)->IsA(ClipProperty->PropertyClass))
 		{
-			ClipProperty->SetObjectPropertyValue_InContainer(LayerInstance, *Clip);
+			ClipProperty->SetObjectPropertyValue_InContainer(AnimInstance, *Clip);
 			++Assigned;
 		}
 		else
@@ -180,18 +291,18 @@ void FDbdPlaytestAnimation::AssignClips(UAnimInstance* LayerInstance)
 			Missing.Add(FString::Printf(TEXT("%s (%s%s)"), *ClipProperty->GetName(), *Tag->ToString(), Clip ? TEXT(", other class") : TEXT("")));
 		}
 	}
-	UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest: collection %s, %d tags; %d clips assigned, missing: %s"),
-		*GetPathNameSafe(Collection), Clips.Num(), Assigned, Missing.IsEmpty() ? TEXT("none") : *FString::Join(Missing, TEXT(", ")));
+	UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest: %s: collection %s, %d tags; %d clips assigned, missing: %s"),
+		*AnimInstance->GetClass()->GetName(), *GetPathNameSafe(Collection), Clips.Num(), Assigned, Missing.IsEmpty() ? TEXT("none") : *FString::Join(Missing, TEXT(", ")));
 }
 
-FDbdPlaytestAnimation::FAnimState FDbdPlaytestAnimation::MakeState(const ACharacter* Survivor)
+FDbdPlaytestAnimation::FAnimState FDbdPlaytestAnimation::MakeState(const ACharacter* Survivor) const
 {
 	const FVector Velocity = Survivor->GetVelocity();
 	FAnimState State;
 	State.Speed = Velocity.Size2D();
 	State.bIdle = State.Speed < IdleSpeedThreshold;
 	State.bCrouched = Survivor->bIsCrouched;
-	State.bInAir = Survivor->GetCharacterMovement()->IsFalling();
+	State.bInAir = bInAir;
 	State.WalkAnimSpeed = State.bIdle ? 0.0 : State.Speed / RunSpeed;
 	State.Direction = State.bIdle ? 0.0 : FRotator::NormalizeAxis(Velocity.Rotation().Yaw - Survivor->GetActorRotation().Yaw);
 	return State;
@@ -206,6 +317,7 @@ void FDbdPlaytestAnimation::WriteState(ACharacter* Survivor, UAnimInstance* Anim
 	WriteNumber(AnimInstance, TEXT("MaxSpeed"), Survivor->GetCharacterMovement()->GetMaxSpeed());
 	WriteBool(AnimInstance, TEXT("isCrouched"), State.bCrouched);
 	WriteBool(AnimInstance, TEXT("InAir"), State.bInAir);
+	WriteNumber(AnimInstance, TEXT("DropStaggerTimeLeft"), StaggerTimeLeft);
 	WriteBool(AnimInstance, TEXT("Idle"), State.bIdle);
 	WriteBool(AnimInstance, TEXT("_isMale"), true);
 
@@ -226,6 +338,38 @@ void FDbdPlaytestAnimation::WriteState(ACharacter* Survivor, UAnimInstance* Anim
 	WriteBool(AnimInstance, TEXT("_conduitToLocomotionToCrouchRule"), State.bCrouched);
 	WriteBool(AnimInstance, TEXT("_conduitToLocomotionToWalkRunRule"), !State.bCrouched && !State.bIdle);
 	WriteBool(AnimInstance, TEXT("_conduitToLocomotionToStandIdle"), !State.bCrouched && State.bIdle);
+}
+
+// The fall graph's state machine: Base -> Walk2Fall -> Fall while in the air, then LandSoft -> Base without a stagger, or
+// FallToLand -> LandHard -> LandHardOut -> Base with one. The transitions without a rule here follow from the clip's remaining time.
+void FDbdPlaytestAnimation::WriteFallRules(UAnimInstance* AnimInstance, const FAnimState& State)
+{
+	const FAnimNode_StateMachine* Node = AnimInstance->GetStateMachineInstanceFromName(FallMachineName);
+	const IAnimClassInterface* AnimClass = Node ? IAnimClassInterface::GetFromClass(AnimInstance->GetClass()) : nullptr;
+	const FBakedAnimationStateMachine* Machine = AnimClass ? AnimClass->GetBakedStateMachines().FindByPredicate(
+		[](const FBakedAnimationStateMachine& Candidate) { return Candidate.MachineName == FallMachineName; }) : nullptr;
+	if (!Machine)
+	{
+		return;
+	}
+	const FName Current = Node->GetCurrentStateName();
+	const double Elapsed = Node->GetCurrentStateElapsedTime();
+
+	const bool bStaggered = StaggerTimeLeft > 0.0;
+	WriteBool(AnimInstance, TEXT("_walkToFallToFallToLandRule"), !State.bInAir && bStaggered);
+	WriteBool(AnimInstance, TEXT("_fallToFallToLandRule"), !State.bInAir && bStaggered);
+	WriteBool(AnimInstance, TEXT("_walkToFallToLandSoftRule"), !State.bInAir && !bStaggered);
+	WriteBool(AnimInstance, TEXT("_fallToLandSoftRule"), !State.bInAir && !bStaggered);
+
+	const double LandLength = GetBlendSpaceLength(AnimInstance, TEXT("_bsLand"), State.WalkAnimSpeed);
+	WriteBool(AnimInstance, TEXT("_landSoftToBaseRule"), State.bInAir
+		|| (Current == TEXT("LandSoft") && Elapsed >= LandLength - GetCrossfade(*Machine, TEXT("LandSoft"), TEXT("Base"))));
+
+	// Standing up starts when its clip fits into the rest of the stagger, but not before the impact pose is fully blended in.
+	const bool bStandUp = StaggerTimeLeft <= GetBlendSpaceLength(AnimInstance, TEXT("_bsHardLandOut"), State.WalkAnimSpeed);
+	WriteBool(AnimInstance, TEXT("_fallToLandToLandHardOutRule"), bStandUp && Current == TEXT("FallToLand")
+		&& Elapsed >= GetCrossfade(*Machine, TEXT("Fall"), TEXT("FallToLand")));
+	WriteBool(AnimInstance, TEXT("_landHardToLandHardOutRule"), bStandUp);
 }
 
 FProperty* FDbdPlaytestAnimation::FindProperty(const UClass* Class, FName Name)
