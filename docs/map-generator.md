@@ -62,11 +62,11 @@ Orientation (stream 6): a tile larger than one cell draws one of the blocks that
 
 ## Pieces and elements
 
-Everything after the tiles is laid out as data first (`ProceduralElementLayout`, no engine objects) and spawned afterwards. Quadrant pieces, selection, content and edge objects follow the game's rules; border sides, variations and generator rules follow CUE4Parse's `ProceduralMaps` code, except where this page says otherwise. `FElementLayoutInput::bCue4ParseRules` switches every pass to CUE4Parse's rules; it is off and serves the offline comparison. Actors are labelled `<Category>_<n>` in the folder `Elements/<Category>`. `NoElements` (or the window check box) skips all of it and leaves the bare tiles.
+Everything after the tiles is laid out as data first (`ProceduralElementLayout`, no engine objects) and spawned afterwards. Border sides, quadrant pieces, selection, content and edge objects follow the game's rules; variations and generator rules follow CUE4Parse's `ProceduralMaps` code, except where this page says otherwise. `FElementLayoutInput::bCue4ParseRules` switches every pass to CUE4Parse's rules; it is off and serves the offline comparison. Actors are labelled `<Category>_<n>` in the folder `Elements/<Category>`. `NoElements` (or the window check box) skips all of it and leaves the bare tiles.
 
 A pass draws from `MakeProceduralStream(Seed, <index>)`. The game's indices are: tile seeds 5, quadrant pieces 7, chest count 11, hatch 15, a population of type `t` 21 + `t` (`EGameplayElementType`), spawn points of type `t` 46 + `t` (`ETileSpawnPointType`, generators 51), basement content 57, edge objects 59, late content 60.
 
-1. Border sides: a border tile's spawner for a side is active when the neighbour cell on that side, turned with the tile, is a Blocker.
+1. Border sides: the `Borders` list of a border tile names the spawners of each side, and a spawner can be listed under several sides, such as the fences around a corner. A spawner is active when the neighbour cell on any of its sides, turned with the tile, is a Blocker. A side only activates: without a Blocker the spawner keeps its `ActivatedByDefault`. With `bCue4ParseRules` the last side in the list decides alone, and it also deactivates.
 2. Variations: on a cell with a tag, the `ActorVariationSpawner` components use the first class of that tag; without a tag or a match, the component's default class.
 3. Quadrant pieces: see [Quadrant pieces](#quadrant-pieces).
 4. Basement: on the tile the tile layout chose for it, at the tile's first `MeatLocker_Big` spawner by name with an element. That tile's `Basement_Attachments` are active, those of other tiles are not.
