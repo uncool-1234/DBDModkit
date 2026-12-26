@@ -11,7 +11,10 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
 #include "Math/RotationMatrix.h"
+#include "Misc/ConfigCacheIni.h"
 #include "UnrealClient.h"
+#include "Widgets/SViewport.h"
+#include "Widgets/SWindow.h"
 
 DEFINE_LOG_CATEGORY(LogDbdPlaytest);
 
@@ -20,15 +23,66 @@ namespace
 	constexpr float MouseScale = 0.5f;
 	constexpr float WalkMoveSpeed = 226.f;
 	constexpr float SprintMoveSpeed = 400.f;
+	constexpr float MinSensitivity = 0.05f;
+	constexpr float MaxSensitivity = 20.f;
+	const TCHAR* const SettingsSection = TEXT("DbdPlaytest");
+	const TCHAR* const SensitivityKey = TEXT("MouseSensitivity");
 }
 
 void ADbdPlaytestPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// The editor viewport captures the mouse by itself only after a click into it; this input mode requests the capture and the focus at the start.
-	SetInputMode(FInputModeGameOnly());
+	GConfig->GetFloat(SettingsSection, SensitivityKey, MouseSensitivity, GEditorPerProjectIni);
+	MouseSensitivity = FMath::Clamp(MouseSensitivity, MinSensitivity, MaxSensitivity);
+
 	SetShowMouseCursor(false);
+	CaptureMouse();
+}
+
+// The editor viewport captures the mouse by itself only after a click into it. The input mode requests the focus, the lock and raw mouse movement,
+// but not the capture.
+void ADbdPlaytestPlayerController::CaptureMouse()
+{
+	SetInputMode(FInputModeGameOnly());
+	ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	const TSharedPtr<SViewport> Widget = LocalPlayer && LocalPlayer->ViewportClient ? LocalPlayer->ViewportClient->GetGameViewportWidget() : nullptr;
+	if (Widget.IsValid())
+	{
+		LocalPlayer->GetSlateOperations().CaptureMouse(Widget.ToSharedRef());
+	}
+}
+
+// Leaving the window for another one ends the capture, and in the editor coming back does not restore it. A capture the user gave up with Shift+F1
+// before leaving stays given up.
+void ADbdPlaytestPlayerController::RestoreMouseCapture()
+{
+	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	UGameViewportClient* Client = LocalPlayer ? LocalPlayer->ViewportClient : nullptr;
+	const TSharedPtr<SViewport> Widget = Client ? Client->GetGameViewportWidget() : nullptr;
+	const TSharedPtr<SWindow> Window = Client ? Client->GetWindow() : nullptr;
+	if (!Widget.IsValid() || !Window.IsValid())
+	{
+		return;
+	}
+	if (!Window->IsActive())
+	{
+		bWindowWasLeft = true;
+		return;
+	}
+	if (bWindowWasLeft && bHadMouseCapture && !Widget->HasMouseCapture())
+	{
+		// A return by a click on the title bar leaves the mouse free until it is over the game.
+		const FSlateApplication& Slate = FSlateApplication::Get();
+		if (Slate.GetPressedMouseButtons().Num() == 0 && Widget->GetCachedGeometry().IsUnderLocation(Slate.GetCursorPos()))
+		{
+			CaptureMouse();
+			bWindowWasLeft = false;
+		}
+		return;
+	}
+	bWindowWasLeft = false;
+	bHadMouseCapture = Widget->HasMouseCapture();
 }
 
 void ADbdPlaytestPlayerController::OnPossess(APawn* InPawn)
@@ -79,8 +133,8 @@ void ADbdPlaytestPlayerController::UpdateRotation(float DeltaTime)
 	// The engine applies and clears RotationInput inside PlayerTick, after this frame's input was read; mouse look must be added here.
 	float DeltaX = 0.f, DeltaY = 0.f;
 	GetInputMouseDelta(DeltaX, DeltaY);
-	RotationInput.Yaw += DeltaX * MouseScale;
-	RotationInput.Pitch += DeltaY * MouseScale;
+	RotationInput.Yaw += DeltaX * MouseScale * MouseSensitivity;
+	RotationInput.Pitch += DeltaY * MouseScale * MouseSensitivity;
 	Super::UpdateRotation(DeltaTime);
 }
 
@@ -96,6 +150,7 @@ bool ADbdPlaytestPlayerController::InputKey(const FInputKeyEventArgs& Params)
 void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+	RestoreMouseCapture();
 
 	ACharacter* Survivor = Cast<ACharacter>(GetPawn());
 	if (!Survivor)
@@ -214,6 +269,14 @@ bool ADbdPlaytestPlayerController::PlaytestItem(FName ItemId)
 {
 	ACharacter* Survivor = Cast<ACharacter>(GetPawn());
 	return Survivor && Cosmetics.WearItem(Survivor, ItemId);
+}
+
+void ADbdPlaytestPlayerController::PlaytestSensitivity(float Sensitivity)
+{
+	MouseSensitivity = FMath::Clamp(Sensitivity, MinSensitivity, MaxSensitivity);
+	GConfig->SetFloat(SettingsSection, SensitivityKey, MouseSensitivity, GEditorPerProjectIni);
+	GConfig->Flush(false, GEditorPerProjectIni);
+	ClientMessage(FString::Printf(TEXT("Mouse sensitivity %.2f"), MouseSensitivity));
 }
 
 void ADbdPlaytestPlayerController::PlaytestCosmetics()
