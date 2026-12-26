@@ -112,6 +112,7 @@ void ADbdPlaytestPlayerController::PlayerTick(float DeltaTime)
 	FDbdPlaytestInteraction::FInput InteractionInput;
 	InteractionInput.bPressed = WasInputKeyJustPressed(EKeys::SpaceBar);
 	InteractionInput.bSprinting = IsSprintKeyDown();
+	InteractionInput.bStaggering = Animation.IsFallingOrStaggering();
 	Interaction.Tick(InteractionInput);
 	if (Interaction.IsActive())
 	{

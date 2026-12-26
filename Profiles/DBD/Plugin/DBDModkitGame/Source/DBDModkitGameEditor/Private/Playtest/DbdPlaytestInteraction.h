@@ -15,7 +15,8 @@ class UPrimitiveComponent;
 class USceneComponent;
 
 // Does the work of the game's native interaction code for one survivor at windows and pallets: finds the interaction definition that applies
-// to where the survivor stands and how it moves, shows a prompt, and moves the survivor along the root motion of the definition's montage.
+// to where the survivor stands and how it moves, shows a prompt, moves the survivor along the root motion of the definition's montage, and lets
+// a pallet fall.
 //
 // What an interaction needs, plays and how long it takes is read from the InteractionDefinition components of the window or pallet.
 class FDbdPlaytestInteraction
@@ -24,7 +25,8 @@ public:
 	struct FInput
 	{
 		bool bPressed = false;
-		bool bSprinting = false; // the sprint key is held
+		bool bSprinting = false;  // the sprint key is held
+		bool bStaggering = false; // falls, or staggers after a fall
 	};
 
 	void Start(ACharacter* InSurvivor);
@@ -55,7 +57,7 @@ private:
 		StandUp,  // a crouched survivor stands up first
 		Snap,     // to the place where the montage starts
 		Path,     // along the montage's root motion, without collision
-		Released, // the rest of the root motion with collision and gravity
+		Released, // root motion with collision and gravity: the rest of a vault, all of a pull down
 	};
 
 	// A montage and its root motion, sampled at PathRate in the space of the mesh.
@@ -80,6 +82,7 @@ private:
 		float ReleaseFraction = 1.f;   // vaults: part of the interaction after which collision and gravity return
 		float MinSpeedRatio = 0.f;     // fast window vault
 		float MinWindowDistance = 0.f; // fast window vault
+		float MinHeadingDot = 0.f;     // running pull down
 	};
 
 	struct FCandidate
@@ -91,11 +94,17 @@ private:
 		float Duration = 0.f;     // of the montage at PlayRate
 		float ReleaseTime = 0.f;  // the first time at or after the release fraction at which the capsule is free
 		float Rise = 0.f;         // height of the floor at the release above the floor at the start
+		float Reach = 0.f;        // distance the survivor is moved beyond the root motion by the release
+	};
+
+	struct FFallingPallet
+	{
+		TWeakObjectPtr<AActor> Pallet;
+		double LandingTime = 0.0;
 	};
 
 	static const TCHAR* DescribeKind(EKind Kind);
 	static bool IsVault(EKind Kind);
-	static bool HasAction(EKind Kind);
 
 	const TArray<FDefinition>& FindDefinitions(AActor* Actor);
 	UPrimitiveComponent* FindZone(USceneComponent* Definition);
@@ -120,6 +129,9 @@ private:
 	void RestoreMovement();
 	void End(const TCHAR* Result);
 
+	void DropPallet(AActor* Pallet);
+	void LandPallet(AActor* Pallet) const;
+
 	bool IsSprinting() const;
 	double GetFloorHeight() const;
 	bool IsCapsuleFree(const FVector& Location) const;
@@ -143,6 +155,7 @@ private:
 	TSet<FString> Warned;
 
 	bool bSprintKey = false;
+	bool bStaggering = false;
 	double PressTime = -1.0;
 
 	EPhase Phase = EPhase::None;
@@ -155,6 +168,8 @@ private:
 	double StartSpeed = 0.0;
 	bool bMovementTaken = false;
 	TEnumAsByte<ECollisionEnabled::Type> SavedCollision = ECollisionEnabled::QueryAndPhysics;
+
+	TArray<FFallingPallet> FallingPallets;
 
 	TSharedPtr<STextBlock> Prompt;
 	TSharedPtr<SWidget> PromptRoot;

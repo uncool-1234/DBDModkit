@@ -27,8 +27,10 @@ namespace
 	constexpr double StandUpTime = 0.2;       // seconds given to a crouched survivor to stand up
 	constexpr double TimeLimitMargin = 1.0;   // seconds an interaction may last beyond its montage
 	constexpr double WalkSpeed = 226.0;       // cm/s, faster is sprinting
+	constexpr double MinMoveSpeed = 10.0;     // cm/s, slower is standing
 	constexpr float MinSnapTime = 0.05f;
 	constexpr float MaxSnapTime = 0.5f;
+	constexpr float MaxReach = 5.f;           // cm
 	constexpr float PathRate = 30.f;          // samples of the root motion per second
 
 	UClass* FindGameClass(const TCHAR* Name)
@@ -59,6 +61,21 @@ namespace
 	{
 		const FObjectPropertyBase* Property = FindFProperty<FObjectPropertyBase>(Object->GetClass(), Field);
 		return Property ? Property->GetObjectPropertyValue_InContainer(Object) : nullptr;
+	}
+
+	bool IsPalletState(const UObject* Pallet, const TCHAR* State)
+	{
+		FString Value;
+		return ReadEnumNameField(Pallet->GetClass(), Pallet, TEXT("_state"), Value) && Value == State;
+	}
+
+	void WritePalletState(UObject* Pallet, const TCHAR* State)
+	{
+		if (const FEnumProperty* Property = FindFProperty<FEnumProperty>(Pallet->GetClass(), TEXT("_state")))
+		{
+			const int64 Value = Property->GetEnum()->GetValueByNameString(State);
+			Property->GetUnderlyingProperty()->SetIntPropertyValue(Property->ContainerPtrToValuePtr<void>(Pallet), Value);
+		}
 	}
 
 	// Value of a variable of the type DBDTunableRowHandle: a row of a table of tunable values, or the default value beside it.
@@ -137,11 +154,6 @@ bool FDbdPlaytestInteraction::IsVault(EKind Kind)
 	return Kind != EKind::PulldownRunning && Kind != EKind::PulldownStanding;
 }
 
-bool FDbdPlaytestInteraction::HasAction(EKind Kind)
-{
-	return Kind == EKind::WindowFast || Kind == EKind::WindowMedium || Kind == EKind::WindowSlow;
-}
-
 // --- Definitions of windows and pallets
 
 void FDbdPlaytestInteraction::Start(ACharacter* InSurvivor)
@@ -152,6 +164,7 @@ void FDbdPlaytestInteraction::Start(ACharacter* InSurvivor)
 	ZoneBindings.Reset();
 	Clips.Reset();
 	Warned.Reset();
+	FallingPallets.Reset();
 	PressTime = -1.0;
 	LoadMappings();
 
@@ -254,6 +267,7 @@ const TArray<FDbdPlaytestInteraction::FDefinition>& FDbdPlaytestInteraction::Fin
 			Definition.Kind = ReadBool(Component, TEXT("_isStationary")) ? EKind::PulldownStanding : EKind::PulldownRunning;
 			Definition.MaxHeightDelta = ReadNumber(Component, TEXT("InteractionHeightDeltaMax"));
 			Definition.SnapSpeed = MaxRunSpeed + ReadTunable(Component, TEXT("_palletVacuumSpeedBoost"));
+			Definition.MinHeadingDot = ReadNumber(Actor, TEXT("_maxDotproductThresholdForPulldownAccross"));
 		}
 		else
 		{
@@ -432,13 +446,13 @@ const TCHAR* FDbdPlaytestInteraction::FindObjection(const FDefinition& Definitio
 	{
 		return TEXT("gone");
 	}
-	if (!HasAction(Definition.Kind))
-	{
-		return TEXT("no action");
-	}
 	if (!Survivor->GetCharacterMovement()->IsMovingOnGround())
 	{
 		return TEXT("in the air");
+	}
+	if (bStaggering)
+	{
+		return TEXT("staggers after a fall");
 	}
 	if (FMath::Abs(GetFloorHeight() - Component->GetComponentLocation().Z) > Definition.MaxHeightDelta)
 	{
@@ -467,6 +481,25 @@ const TCHAR* FDbdPlaytestInteraction::FindObjection(const FDefinition& Definitio
 				return TEXT("too close");
 			}
 		}
+		return nullptr;
+	}
+
+	if (!IsPalletState(Obstacle, IsVault(Definition.Kind) ? TEXT("Fallen") : TEXT("Up")))
+	{
+		return TEXT("state");
+	}
+	if (Definition.Kind == EKind::PalletFast && !IsSprinting())
+	{
+		return TEXT("speed");
+	}
+	if (Definition.Kind == EKind::PulldownRunning)
+	{
+		// The survivor has run through below the pallet, or is about to, and pulls it down behind itself.
+		const FVector Velocity = Survivor->GetVelocity();
+		if (Velocity.Size2D() < MinMoveSpeed || FVector::DotProduct(Velocity.GetSafeNormal2D(), Forward) <= Definition.MinHeadingDot)
+		{
+			return TEXT("heading");
+		}
 	}
 	return nullptr;
 }
@@ -483,9 +516,10 @@ FTransform FDbdPlaytestInteraction::GetPathTransform(const FCandidate& Candidate
 	const FTransform Mesh = Survivor->GetMesh()->GetRelativeTransform();
 	FTransform Result = Mesh.Inverse() * Root * Mesh * Candidate.Snap;
 	Result.SetScale3D(Candidate.Snap.GetScale3D());
-	if (Candidate.Rise > 0.f && Candidate.ReleaseTime > 0.f)
+	if (Candidate.ReleaseTime > 0.f)
 	{
-		Result.AddToTranslation(FVector(0.0, 0.0, Candidate.Rise * FMath::Min(Time / Candidate.ReleaseTime, 1.f)));
+		const FVector Offset = Candidate.Snap.GetRotation().GetForwardVector() * Candidate.Reach + FVector(0.0, 0.0, Candidate.Rise);
+		Result.AddToTranslation(Offset * FMath::Min(Time / Candidate.ReleaseTime, 1.f));
 	}
 	return Result;
 }
@@ -527,26 +561,34 @@ const TCHAR* FDbdPlaytestInteraction::BuildPath(const FDefinition& Definition, A
 	// A round capsule touches a walkable slope at most this much above the floor below its centre. One that rests higher stands on an edge beside it,
 	// such as the window sill.
 	const double MaxEdgeHeight = StandingRadius * (1.0 / Movement->GetWalkableFloorZ() - 1.0);
-	for (float Time = Out.Duration * Definition.ReleaseFraction; Time <= Out.Duration + UE_KINDA_SMALL_NUMBER; Time += 1.f / PathRate)
+	const auto FindRelease = [&](float Reach)
 	{
-		const FVector Location = GetPathTransform(Out, Time).GetLocation();
-		if (IsCapsuleFree(Location))
+		for (float Time = Out.Duration * Definition.ReleaseFraction; Time <= Out.Duration + UE_KINDA_SMALL_NUMBER; Time += 1.f / PathRate)
 		{
-			Out.ReleaseTime = Time;
-			return nullptr;
+			const FVector Location = GetPathTransform(Out, Time).GetLocation() + Out.Snap.GetRotation().GetForwardVector() * Reach;
+			float Rise = 0.f;
+			bool bFree = IsCapsuleFree(Location);
+			FHitResult Rest, Below;
+			if (!bFree && World->SweepSingleByChannel(Rest, Location + MaxRise, Location, FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Params, Responses)
+				&& !Rest.bStartPenetrating && Movement->IsWalkable(Rest)
+				&& World->LineTraceSingleByChannel(Below, Location + MaxRise - Feet, Location - Feet - FVector(0.0, 0.0, MaxEdgeHeight), Capsule->GetCollisionObjectType(), WayParams, Responses)
+				&& Rest.Location.Z - StandingHalfHeight - Below.Location.Z <= MaxEdgeHeight)
+			{
+				Rise = static_cast<float>(Rest.Location.Z - Location.Z) + UCharacterMovementComponent::MIN_FLOOR_DIST;
+				bFree = true;
+			}
+			if (bFree)
+			{
+				Out.ReleaseTime = Time;
+				Out.Rise = Rise;
+				Out.Reach = Reach;
+				return true;
+			}
 		}
-		FHitResult Rest, Below;
-		if (World->SweepSingleByChannel(Rest, Location + MaxRise, Location, FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Params, Responses)
-			&& !Rest.bStartPenetrating && Movement->IsWalkable(Rest)
-			&& World->LineTraceSingleByChannel(Below, Location + MaxRise - Feet, Location - Feet - FVector(0.0, 0.0, MaxEdgeHeight), Capsule->GetCollisionObjectType(), WayParams, Responses)
-			&& Rest.Location.Z - StandingHalfHeight - Below.Location.Z <= MaxEdgeHeight)
-		{
-			Out.ReleaseTime = Time;
-			Out.Rise = static_cast<float>(Rest.Location.Z - Location.Z) + UCharacterMovementComponent::MIN_FLOOR_DIST;
-			return nullptr;
-		}
-	}
-	return TEXT("no free space behind");
+		return false;
+	};
+	// The root motion of the fast pallet vault ends with the capsule 1 cm inside the collider of the fallen pallet.
+	return FindRelease(0.f) || FindRelease(MaxReach) ? nullptr : TEXT("no free space behind");
 }
 
 bool FDbdPlaytestInteraction::FindCandidate(FCandidate& Out, TArray<FString>* OutReasons)
@@ -576,11 +618,11 @@ bool FDbdPlaytestInteraction::FindCandidate(FCandidate& Out, TArray<FString>* Ou
 		}
 	}
 
-	// The definitions of one side of an obstacle share the direction in which they cross it.
+	// The definitions that start on one side of an obstacle. The running pull down leads away from the obstacle, all others across it.
 	struct FSide
 	{
 		AActor* Obstacle;
-		FVector Forward;
+		FVector Place; // from the obstacle
 		double Distance;
 		double Facing;
 		TArray<const FDefinition*> Definitions;
@@ -608,14 +650,17 @@ bool FDbdPlaytestInteraction::FindCandidate(FCandidate& Out, TArray<FString>* Ou
 			}
 			const FVector Forward = Definition.Component->GetForwardVector();
 			const double Distance = FVector::Dist2D(Survivor->GetActorLocation(), Definition.Component->GetComponentLocation());
-			FSide* Side = Sides.FindByPredicate([Obstacle, &Forward](const FSide& Other) { return Other.Obstacle == Obstacle && FVector::DotProduct(Other.Forward, Forward) > 0.0; });
+			const FVector Velocity = Survivor->GetVelocity();
+			const FVector Heading = Velocity.Size2D() > MinMoveSpeed ? Velocity.GetSafeNormal2D() : Survivor->GetActorForwardVector();
+			const double Facing = FVector::DotProduct(Heading, Forward);
+			const FVector Place = Definition.Component->GetComponentLocation() - Obstacle->GetActorLocation();
+			FSide* Side = Sides.FindByPredicate([Obstacle, &Place](const FSide& Other) { return Other.Obstacle == Obstacle && FVector::DotProduct(Other.Place.GetSafeNormal2D(), Place) > 0.0; });
 			if (!Side)
 			{
-				const FVector Velocity = Survivor->GetVelocity();
-				const FVector Heading = Velocity.Size2D() > 10.0 ? Velocity.GetSafeNormal2D() : Survivor->GetActorForwardVector();
-				Side = &Sides.Add_GetRef({ Obstacle, Forward, Distance, FVector::DotProduct(Heading, Forward) });
+				Side = &Sides.Add_GetRef({ Obstacle, Place, Distance, Facing });
 			}
 			Side->Distance = FMath::Min(Side->Distance, Distance);
+			Side->Facing = FMath::Max(Side->Facing, Facing);
 			Side->Definitions.Add(&Definition);
 		}
 	}
@@ -657,6 +702,16 @@ void FDbdPlaytestInteraction::Tick(const FInput& Input)
 		return;
 	}
 	bSprintKey = Input.bSprinting;
+	bStaggering = Input.bStaggering;
+
+	for (int32 Index = FallingPallets.Num() - 1; Index >= 0; --Index)
+	{
+		if (GetTime() >= FallingPallets[Index].LandingTime)
+		{
+			LandPallet(FallingPallets[Index].Pallet.Get());
+			FallingPallets.RemoveAt(Index);
+		}
+	}
 
 	switch (Phase)
 	{
@@ -773,6 +828,17 @@ void FDbdPlaytestInteraction::BeginPath()
 	PhaseStart = GetTime();
 	Phase = EPhase::Path;
 	PlayClip(Active.Definition.UpdateClip, Active.PlayRate);
+	if (!IsVault(Active.Definition.Kind))
+	{
+		// Nothing is crossed: the survivor stands or runs beside the pallet with its collision.
+		ReleasedAt = 0.0;
+		RestoreMovement();
+		Phase = EPhase::Released;
+		if (AActor* Pallet = Active.Obstacle.Get())
+		{
+			DropPallet(Pallet);
+		}
+	}
 }
 
 float FDbdPlaytestInteraction::PlayClip(const TSharedPtr<const FClip>& Clip, float Rate) const
@@ -811,9 +877,10 @@ void FDbdPlaytestInteraction::TickReleased()
 {
 	const UAnimInstance* AnimInstance = Survivor->GetMesh()->GetAnimInstance();
 	UAnimMontage* Montage = Active.Definition.UpdateClip->Montage.Get();
-	// A montage that blends out is active, but no longer playing.
-	const bool bPlaying = AnimInstance && AnimInstance->Montage_IsPlaying(Montage);
-	if (!bPlaying || GetTime() - PhaseStart > Active.Duration + TimeLimitMargin)
+	const double Time = GetTime() - PhaseStart;
+	// A vault ends with its montage, a pull down with its time. A montage that blends out is active, but no longer playing.
+	const bool bRuns = IsVault(Active.Definition.Kind) ? AnimInstance && AnimInstance->Montage_IsPlaying(Montage) : Time < Active.Definition.InteractionTime;
+	if (!bRuns || Time > Active.Duration + TimeLimitMargin)
 	{
 		End(TEXT("done"));
 	}
@@ -846,6 +913,14 @@ void FDbdPlaytestInteraction::Stop()
 	RestoreMovement();
 	Phase = EPhase::None;
 	Active = FCandidate();
+	if (Survivor.IsValid() && Survivor->GetWorld() && !Survivor->GetWorld()->bIsTearingDown)
+	{
+		for (const FFallingPallet& Falling : FallingPallets)
+		{
+			LandPallet(Falling.Pallet.Get());
+		}
+	}
+	FallingPallets.Reset();
 	if (PromptRoot.IsValid())
 	{
 		if (UGameViewportClient* Viewport = Survivor.IsValid() && Survivor->GetWorld() ? Survivor->GetWorld()->GetGameViewport() : nullptr)
@@ -856,6 +931,57 @@ void FDbdPlaytestInteraction::Stop()
 	PromptRoot.Reset();
 	Prompt.Reset();
 	Survivor.Reset();
+}
+
+// --- Pallet
+
+// The pallet falls to the same side whoever pulls it. Its mesh plays the fall and stays down as soon as the variable of its anim instance is set.
+void FDbdPlaytestInteraction::DropPallet(AActor* Pallet)
+{
+	const UClass* AnimClass = FindObject<UClass>(nullptr, TEXT("/Script/DBDAnimation.PalletAnimInstance"));
+	const UAnimInstance* Animated = nullptr;
+	TInlineComponentArray<USkeletalMeshComponent*> Meshes(Pallet);
+	for (const USkeletalMeshComponent* Mesh : Meshes)
+	{
+		UAnimInstance* AnimInstance = Mesh->GetAnimInstance();
+		const FBoolProperty* PulledDown = AnimInstance && AnimClass && AnimInstance->IsA(AnimClass) ? FindFProperty<FBoolProperty>(AnimInstance->GetClass(), TEXT("_isPulledDown")) : nullptr;
+		if (PulledDown)
+		{
+			PulledDown->SetPropertyValue_InContainer(AnimInstance, true);
+			Animated = AnimInstance;
+		}
+	}
+	if (!Animated)
+	{
+		UE_LOG(LogDbdPlaytest, Warning, TEXT("Playtest: pallet %s has no animation of its fall"), *Pallet->GetName());
+	}
+	WritePalletState(Pallet, TEXT("Falling"));
+	FallingPallets.Add({ Pallet, GetTime() + ReadNumber(Pallet, TEXT("_fallDuration")) });
+}
+
+void FDbdPlaytestInteraction::LandPallet(AActor* Pallet) const
+{
+	if (!Pallet)
+	{
+		return;
+	}
+	// The Blueprint's event switches the pallet's colliders, but only before the state is Fallen.
+	if (UFunction* Event = Pallet->FindFunction(TEXT("BP_OnFallen")))
+	{
+		Pallet->ProcessEvent(Event, nullptr);
+	}
+	UPrimitiveComponent* Up = Cast<UPrimitiveComponent>(ReadObject(Pallet, TEXT("_upPalletCollider")));
+	UPrimitiveComponent* Down = Cast<UPrimitiveComponent>(ReadObject(Pallet, TEXT("_downedPalletCollider")));
+	if (Up && Up->IsCollisionEnabled())
+	{
+		Up->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	if (Down && !Down->IsCollisionEnabled())
+	{
+		Down->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	}
+	WritePalletState(Pallet, TEXT("Fallen"));
+	UE_LOG(LogDbdPlaytest, Log, TEXT("Playtest: pallet %s fallen, colliders up=%d down=%d"), *Pallet->GetName(), Up && Up->IsCollisionEnabled(), Down && Down->IsCollisionEnabled());
 }
 
 // --- Prompt and log
