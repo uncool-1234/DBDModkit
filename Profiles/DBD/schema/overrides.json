@@ -11,5 +11,8 @@
       "base": "/Script/Engine.TableRowBase",
       "mode": "keep_super_guarded"
     }
-  }
+  },
+  "shadow_values": [
+    { "class": "/Script/Engine.SceneComponent", "property": "DetailModeBitMask" }
+  ]
 }
