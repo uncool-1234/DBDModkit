@@ -30,4 +30,4 @@ Scripts shipped with the installed plugin live in `Suzie-fork\Tools`; release sc
 | Repository (layout folder) | Use |
 |---|---|
 | [oatmealf](https://github.com/uncool-1234/oatmealf) (`oatmealf-5.7`) | Rust tool that compares the game's uniform buffer layouts (from a minidump) with the editor's; its `uniform_layouts` program writes the profile's `uniform_layouts.txt`; `README-5.7.md` ([docs\game-update.md](../docs/game-update.md)) |
-| [CUE4Parse](https://github.com/FabianFG/CUE4Parse), [retoc](https://github.com/trumank/retoc) (patched copy in `N:\DBD-UEEditor\retoc`, see [docs\container-cipher-mounting.md](../docs/container-cipher-mounting.md#extracting-with-retoc)) | reference implementations of the game's container format; not needed to build or run the modkit |
+| [CUE4Parse](https://github.com/FabianFG/CUE4Parse), [retoc](https://github.com/trumank/retoc) (patched copy in `retoc`, see [docs\container-cipher-mounting.md](../docs/container-cipher-mounting.md#extracting-with-retoc)) | reference implementations of the game's container format; not needed to build or run the modkit |

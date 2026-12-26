@@ -1,6 +1,6 @@
 # Container cipher and mounting
 
-The game ships 307 IoStore containers (`.utoc/.ucas`), 307 `.pak` files and `global.utoc` under `<GameRoot>\DeadByDaylight\Content\Paks`. The editor reads them in place; nothing is copied or modified. Stock UnrealPak and stock retoc cannot read them because the directory index uses a custom cipher. The retoc copy in `N:\DBD-UEEditor\retoc` carries the cipher step and reads them (see [Extracting with retoc](#extracting-with-retoc)).
+The game ships 307 IoStore containers (`.utoc/.ucas`), 307 `.pak` files and `global.utoc` under `<GameRoot>\DeadByDaylight\Content\Paks`. The editor reads them in place; nothing is copied or modified. Stock UnrealPak and stock retoc cannot read them because the directory index uses a custom cipher. The retoc copy in `retoc` carries the cipher step and reads them (see [Extracting with retoc](#extracting-with-retoc)).
 
 ## Cipher (data driven, `engine.ini`)
 
@@ -29,16 +29,16 @@ A pipeline is correct when, for a real container, the decrypted IoStore director
 
 ## Extracting with retoc
 
-`N:\DBD-UEEditor\retoc` is a git repository of its own, a clone of [retoc](https://github.com/trumank/retoc). Branch `wip/dbd-directory-index` adds the cipher step of the table above to `read_directory_index` (`retoc/src/lib.rs`): the directory index is XORed with the 36 bytes at `.utoc` header offset 104, cyclically, before the AES pass. `master` is upstream and cannot read the game's containers. The step applies only to encrypted containers, and standard containers keep those header bytes zeroed.
+`retoc` is a git repository of its own, a clone of [retoc](https://github.com/trumank/retoc). Branch `wip/dbd-directory-index` adds the cipher step of the table above to `read_directory_index` (`retoc/src/lib.rs`): the directory index is XORed with the 36 bytes at `.utoc` header offset 104, cyclically, before the AES pass. `master` is upstream and cannot read the game's containers. The step applies only to encrypted containers, and standard containers keep those header bytes zeroed.
 
 Build (needs `cargo`):
 
 ```console
-cd N:\DBD-UEEditor\retoc
+cd retoc
 cargo build --release
 ```
 
-The binary is `N:\DBD-UEEditor\retoc\target\release\retoc.exe`. It takes the key as `--aes-key`; the value is the one line of the key file described under [Key](#key), and the file itself stays outside the repositories.
+The binary is `retoc\target\release\retoc.exe`. It takes the key as `--aes-key`; the value is the one line of the key file described under [Key](#key), and the file itself stays outside the repositories.
 
 ```console
 retoc.exe --aes-key "<key value>" list "<GameRoot>\DeadByDaylight\Content\Paks\pakchunk2072-Windows.utoc"
